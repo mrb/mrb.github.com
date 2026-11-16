@@ -1,0 +1,197 @@
+[
+{
+"id": "bbc614",
+"kind": "small",
+"bank": "bells:C5-A6"
+},
+{
+"id": "c1e170",
+"kind": "small",
+"bank": "bassclar:Db2-Gb3"
+},
+{
+"id": "da495c",
+"kind": "small",
+"bank": "guitar:A2-Gb4"
+},
+{
+"id": "bf9ec8",
+"kind": "small",
+"bank": "lapdulcimer:A4-G5"
+},
+{
+"id": "bd05f0",
+"kind": "small",
+"bank": "metalperc:D4-C5"
+},
+{
+"id": "b94514",
+"kind": "small",
+"bank": "cello:Bb3-G5"
+},
+{
+"id": "bc3144",
+"kind": "small",
+"bank": "tabla:Ab2-Gb3"
+},
+{
+"id": "c16f90",
+"kind": "small",
+"bank": "thaigong:C4-C5"
+},
+{
+"id": "c088e8",
+"kind": "small",
+"bank": "handpan:G3-F4"
+},
+{
+"id": "f460b4",
+"kind": "bass",
+"bank": "piano:C2-E3"
+},
+{
+"id": "eec988",
+"kind": "bass",
+"bank": "bassclar:Db2-F3"
+},
+{
+"id": "ceeb00",
+"kind": "small",
+"bank": "vibedampen:Bb3-G5"
+},
+{
+"id": "54bc54",
+"kind": "small",
+"bank": "sopsax:Bb3-G5"
+},
+{
+"id": "cc1c64",
+"kind": "small",
+"bank": "oboe:Bb3-G5"
+},
+{
+"id": "bfaa18",
+"kind": "small",
+"bank": "dulcimer:G3-F4"
+},
+{
+"id": "bfc7bc",
+"kind": "small",
+"bank": "cellopizz:A3-Gb5"
+},
+{
+"id": "bf4580",
+"kind": "small",
+"bank": "handpan:G3-F4"
+},
+{
+"id": "bbbcf8",
+"kind": "small",
+"bank": "sitar:C3-Bb3"
+},
+{
+"id": "b96694",
+"kind": "small",
+"bank": "vibraphone:C3-Bb4"
+},
+{
+"id": "d8cc34",
+"kind": "small",
+"bank": "bells:C5-G6"
+},
+{
+"id": "bd7a6c",
+"kind": "small",
+"bank": "vibedampen:C3-A4"
+},
+{
+"id": "d4c5e4",
+"kind": "small",
+"bank": "cello:A3-D5"
+},
+{
+"id": "c18ecc",
+"kind": "small",
+"bank": "harmoniumlow:Bb1-Ab2"
+},
+{
+"id": "432b30",
+"kind": "small",
+"bank": "cellopizz:A3-Gb5"
+},
+{
+"id": "45e8dc",
+"kind": "small",
+"bank": "concertina:G3-F4"
+},
+{
+"id": "44dcc8",
+"kind": "small",
+"bank": "flute:B3-Ab5"
+},
+{
+"id": "c0775c",
+"kind": "small",
+"bank": "bassclar:Bb3-G5"
+},
+{
+"id": "54a9f4",
+"kind": "small",
+"bank": "cello:Bb3-G5"
+},
+{
+"id": "cedb1c",
+"kind": "small",
+"bank": "oboe:Bb3-G5"
+},
+{
+"id": "361d60",
+"kind": "small",
+"bank": "piano:Bb0-G3"
+},
+{
+"id": "c16b00",
+"kind": "small",
+"bank": "cetera:G4-F5"
+},
+{
+"id": "c2596c",
+"kind": "small",
+"bank": "kora:G3-F4"
+},
+{
+"id": "b7bbe4",
+"kind": "small",
+"bank": "vibraphone:Bb3-G5"
+},
+{
+"id": "cbc07c",
+"kind": "small",
+"bank": "flute:B3-G5"
+},
+{
+"id": "5534c0",
+"kind": "small",
+"bank": "thaigong:C4-C5"
+},
+{
+"id": "bc71a8",
+"kind": "small",
+"bank": "sitar:C3-Bb3"
+},
+{
+"id": "c0724c",
+"kind": "small",
+"bank": "oboe:Bb3-G5"
+},
+{
+"id": "f44be8",
+"kind": "small",
+"bank": "vibraphone:E4-G5"
+},
+{
+"id": "f55bd4",
+"kind": "small",
+"bank": "sopsax:Ab3-B4"
+}
+]

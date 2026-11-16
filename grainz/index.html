@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>grainz emulator</title>
+<style>
+  :root {
+    --bg: #0b0906; --panel: #15110b; --line: #2e2416; --amber: #ffb000; --amber-dim: #8a6410;
+    --text: #e9dcc4; --muted: #8f8170; --off: #3a332a; --ok: #9fd36a; --bad: #e0604a;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
+    font: 13px/1.35 ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
+  header { display: flex; align-items: center; gap: 14px; padding: 8px 14px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+  header h1 { margin: 0; font-size: 15px; color: var(--amber); letter-spacing: 0.08em; font-weight: 600; }
+  header .stat { color: var(--muted); }
+  header label { display: flex; align-items: center; gap: 6px; color: var(--muted); }
+  button, select, input[type=text], input[type=number] {
+    font: inherit; color: var(--text); background: var(--panel); border: 1px solid var(--line); padding: 4px 8px; border-radius: 0;
+  }
+  button { cursor: pointer; }
+  button:hover { border-color: var(--amber-dim); }
+  button.primary { border-color: var(--amber); color: var(--amber); }
+  button:disabled { opacity: 0.4; cursor: default; }
+  input[type=range] { accent-color: var(--amber); width: 90px; }
+  main { display: grid; grid-template-columns: minmax(0, 820px) minmax(0, 1fr); gap: 14px; padding: 14px; height: calc(100% - 45px); }
+  .col { display: flex; flex-direction: column; gap: 10px; min-height: 0; min-width: 0; }
+  .box-frame { border: 1px solid var(--line); background: #000; padding: 10px; }
+  #screen { width: 100%; aspect-ratio: 800 / 480; display: block; image-rendering: pixelated; touch-action: none; cursor: pointer; }
+  .con { display: flex; flex-direction: column; border: 1px solid var(--line); background: var(--panel); min-height: 0; flex: 1; }
+  .con h2, .side h2 { margin: 0; padding: 5px 8px; font-size: 12px; font-weight: 600; color: var(--muted); border-bottom: 1px solid var(--line);
+    display: flex; justify-content: space-between; gap: 8px; align-items: center; }
+  .con pre { margin: 0; padding: 6px 8px; overflow: auto; flex: 1; white-space: pre-wrap; word-break: break-all; color: #cdbf9f; min-height: 60px; }
+  .con input { border: 0; border-top: 1px solid var(--line); width: 100%; outline: none; }
+  .toolbar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .toolbar .sep { width: 1px; height: 22px; background: var(--line); }
+  #room-wrap { position: relative; flex: 1; min-height: 260px; border: 1px solid var(--line); background: #0e0b07; }
+  #room { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; }
+  #overlay { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; background: rgba(11,9,6,0.72); }
+  #overlay button { font-size: 15px; padding: 10px 18px; }
+  .lower { display: grid; grid-template-columns: 300px minmax(0, 1fr); gap: 10px; height: 230px; }
+  .side { border: 1px solid var(--line); background: var(--panel); display: flex; flex-direction: column; }
+  .side .body { padding: 8px; display: flex; flex-direction: column; gap: 6px; overflow: auto; }
+  .kv { display: grid; grid-template-columns: 70px 1fr; gap: 2px 8px; }
+  .kv span:nth-child(odd) { color: var(--muted); }
+  .hint { color: var(--muted); }
+  .on { color: var(--ok); } .offc { color: var(--bad); }
+  /* the walk-through: a spotlight (everything else dimmed; clicks still go through) and a card */
+  #tut-spot { position: fixed; display: none; z-index: 50; pointer-events: none; border: 2px solid var(--amber);
+    box-shadow: 0 0 0 9999px rgba(5, 4, 2, 0.66), 0 0 18px rgba(255, 176, 0, 0.45);
+    transition: left .25s ease, top .25s ease, width .25s ease, height .25s ease; }
+  #tut-spot.tut-wait { animation: tutpulse 1.3s ease-in-out infinite; }
+  @keyframes tutpulse { 50% { box-shadow: 0 0 0 9999px rgba(5, 4, 2, 0.66), 0 0 30px rgba(255, 176, 0, 0.9); } }
+  #tut-card { position: fixed; display: none; z-index: 51; background: var(--panel); border: 1px solid var(--amber);
+    padding: 12px 14px; box-shadow: 0 8px 30px rgba(0, 0, 0, 0.6); transition: left .25s ease, top .25s ease; }
+  #tut-card h3 { margin: 2px 0 6px; font-size: 14px; color: var(--amber); }
+  #tut-card p { margin: 0 0 12px; color: var(--text); }
+  #tut-card .tut-step { color: var(--muted); font-size: 11px; }
+  #tut-card .tut-btns { display: flex; gap: 8px; align-items: center; }
+  @media (prefers-reduced-motion: reduce) { #tut-spot, #tut-card { transition: none; } #tut-spot.tut-wait { animation: none; } }
+  @media (max-width: 1200px) {
+    main { grid-template-columns: 1fr; height: auto; }
+    .lower { grid-template-columns: 1fr; height: auto; }
+    #room-wrap { height: 420px; flex: none; }
+    .con { min-height: 200px; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>GRAINZ // EMULATOR</h1>
+  <span class="stat" id="stat">loading...</span>
+  <label>volume <input type="range" id="vol" min="0" max="5" step="0.05" value="2"></label>
+  <label>radio loss <input type="range" id="loss" min="0" max="0.5" step="0.01" value="0"><span id="lossv">0%</span></label>
+  <label><input type="checkbox" id="spk" checked> speaker model</label>
+  <label><input type="checkbox" id="intro" checked> boot intro</label>
+  <span style="flex:1"></span>
+  <button id="save" title="download the whole state: room, boxes, the panel's layers, groups, cues, sequences">Save</button>
+  <button id="loadbtn" title="load a saved state (restarts the system)">Load</button>
+  <input type="file" id="loadfile" accept=".json,application/json" hidden>
+  <button id="reset" title="back to the default room: 25 boxes, 5 groups of 5">Reset</button>
+  <button id="help" class="primary">Help</button>
+</header>
+<main>
+  <div class="col">
+    <div class="box-frame"><canvas id="screen" width="800" height="480"></canvas></div>
+    <div class="con">
+      <h2><span>panel console (serial)</span><button id="pclear">clear</button></h2>
+      <pre id="pcon"></pre>
+      <input id="pin" type="text" placeholder="panel command, e.g. boxes, lshow, vshow, rec start" autocomplete="off" spellcheck="false">
+    </div>
+  </div>
+  <div class="col">
+    <div class="toolbar">
+      <button class="primary" id="add">+ Add</button>
+      <input type="number" id="addn" min="1" max="20" value="1" style="width:56px" title="how many boxes">
+      <select id="addbank" title="sample bank"></select>
+      <select id="addkind" title="speaker"><option value="small">small</option><option value="bass">bass</option></select>
+      <select id="addgroup" title="put them in a panel group">
+        <option value="-1">no group</option><option value="0">group A</option><option value="1">group B</option><option value="2">group C</option>
+        <option value="3">group D</option><option value="4">group E</option><option value="5">group F</option><option value="6">group G</option><option value="7">group H</option>
+      </select>
+      <span class="sep"></span>
+      <button id="fleet" title="the real AMY boxes: ids, kinds and banks from amy_test/box_plan.txt + sample_plan.txt">Real fleet</button>
+      <button id="ring" title="place the boxes by group, groups in a ring">Arrange ring</button>
+      <button id="powerall">Power all</button>
+      <button id="clearroom">Clear room</button>
+    </div>
+    <div id="room-wrap">
+      <canvas id="room"></canvas>
+      <div id="overlay"><button class="primary" id="start">Power the room (start audio)</button></div>
+    </div>
+    <div class="lower">
+      <div class="side">
+        <h2><span id="seltitle">no box selected</span></h2>
+        <div class="body" id="selbody"><span class="hint">Click a box. Drag boxes and the listener; scroll over the listener to turn it. Shift-click selects several.</span></div>
+      </div>
+      <div class="con">
+        <h2><span id="bcontitle">box console</span><button id="bclear">clear</button></h2>
+        <pre id="bcon"></pre>
+        <input id="bin" type="text" placeholder="box command: s (settings), o (oscs), t (trace), V:*|m=1 ..." autocomplete="off" spellcheck="false" disabled>
+      </div>
+    </div>
+  </div>
+</main>
+<script src="build/panel.js"></script>
+<script src="emu.js"></script>
+<script src="tutorial.js"></script>
+</body>
+</html>

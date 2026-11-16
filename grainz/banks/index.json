@@ -1,0 +1,506 @@
+[
+{
+"spec": "bassclar",
+"file": "bassclar.bin",
+"lo": "Db2",
+"hi": "Bb5",
+"n": 32,
+"kb": 952
+},
+{
+"spec": "bassclar:Bb3-G5",
+"file": "bassclar_Bb3-G5.bin",
+"lo": "Bb3",
+"hi": "G5",
+"n": 22,
+"kb": 649
+},
+{
+"spec": "bassclar:Db2-F3",
+"file": "bassclar_Db2-F3.bin",
+"lo": "Db2",
+"hi": "F3",
+"n": 17,
+"kb": 502
+},
+{
+"spec": "bassclar:Db2-Gb3",
+"file": "bassclar_Db2-Gb3.bin",
+"lo": "Db2",
+"hi": "Gb3",
+"n": 18,
+"kb": 534
+},
+{
+"spec": "basspsaltery",
+"file": "basspsaltery.bin",
+"lo": "G2",
+"hi": "F3",
+"n": 11,
+"kb": 342
+},
+{
+"spec": "bells",
+"file": "bells.bin",
+"lo": "C5",
+"hi": "E8",
+"n": 31,
+"kb": 930
+},
+{
+"spec": "bells:C5-A6",
+"file": "bells_C5-A6.bin",
+"lo": "C5",
+"hi": "A6",
+"n": 22,
+"kb": 685
+},
+{
+"spec": "bells:C5-G6",
+"file": "bells_C5-G6.bin",
+"lo": "C5",
+"hi": "G6",
+"n": 20,
+"kb": 621
+},
+{
+"spec": "bowedpsaltery",
+"file": "bowedpsaltery.bin",
+"lo": "G4",
+"hi": "F5",
+"n": 11,
+"kb": 282
+},
+{
+"spec": "cello",
+"file": "cello.bin",
+"lo": "A3",
+"hi": "A5",
+"n": 25,
+"kb": 738
+},
+{
+"spec": "cello:A3-D5",
+"file": "cello_A3-D5.bin",
+"lo": "A3",
+"hi": "D5",
+"n": 18,
+"kb": 534
+},
+{
+"spec": "cello:Bb3-G5",
+"file": "cello_Bb3-G5.bin",
+"lo": "Bb3",
+"hi": "G5",
+"n": 22,
+"kb": 646
+},
+{
+"spec": "cellopizz",
+"file": "cellopizz.bin",
+"lo": "A3",
+"hi": "A5",
+"n": 25,
+"kb": 800
+},
+{
+"spec": "cellopizz:A3-Gb5",
+"file": "cellopizz_A3-Gb5.bin",
+"lo": "A3",
+"hi": "Gb5",
+"n": 22,
+"kb": 704
+},
+{
+"spec": "cetera",
+"file": "cetera.bin",
+"lo": "G4",
+"hi": "F5",
+"n": 11,
+"kb": 328
+},
+{
+"spec": "cetera:G4-F5",
+"file": "cetera_G4-F5.bin",
+"lo": "G4",
+"hi": "F5",
+"n": 11,
+"kb": 328
+},
+{
+"spec": "concertina",
+"file": "concertina.bin",
+"lo": "G3",
+"hi": "F4",
+"n": 11,
+"kb": 343
+},
+{
+"spec": "concertina:G3-F4",
+"file": "concertina_G3-F4.bin",
+"lo": "G3",
+"hi": "F4",
+"n": 11,
+"kb": 343
+},
+{
+"spec": "dulcimer",
+"file": "dulcimer.bin",
+"lo": "G3",
+"hi": "F4",
+"n": 11,
+"kb": 333
+},
+{
+"spec": "dulcimer:G3-F4",
+"file": "dulcimer_G3-F4.bin",
+"lo": "G3",
+"hi": "F4",
+"n": 11,
+"kb": 333
+},
+{
+"spec": "flute",
+"file": "flute.bin",
+"lo": "B3",
+"hi": "Db7",
+"n": 31,
+"kb": 938
+},
+{
+"spec": "flute:B3-Ab5",
+"file": "flute_B3-Ab5.bin",
+"lo": "B3",
+"hi": "Ab5",
+"n": 22,
+"kb": 687
+},
+{
+"spec": "flute:B3-G5",
+"file": "flute_B3-G5.bin",
+"lo": "B3",
+"hi": "G5",
+"n": 21,
+"kb": 655
+},
+{
+"spec": "guitar",
+"file": "guitar.bin",
+"lo": "A2",
+"hi": "Db5",
+"n": 29,
+"kb": 904
+},
+{
+"spec": "guitar:A2-Gb4",
+"file": "guitar_A2-Gb4.bin",
+"lo": "A2",
+"hi": "Gb4",
+"n": 22,
+"kb": 680
+},
+{
+"spec": "handpan",
+"file": "handpan.bin",
+"lo": "G3",
+"hi": "F4",
+"n": 11,
+"kb": 352
+},
+{
+"spec": "handpan:G3-F4",
+"file": "handpan_G3-F4.bin",
+"lo": "G3",
+"hi": "F4",
+"n": 11,
+"kb": 352
+},
+{
+"spec": "harmonium",
+"file": "harmonium.bin",
+"lo": "G3",
+"hi": "F4",
+"n": 11,
+"kb": 348
+},
+{
+"spec": "harmoniumlow",
+"file": "harmoniumlow.bin",
+"lo": "Bb1",
+"hi": "Ab2",
+"n": 11,
+"kb": 342
+},
+{
+"spec": "harmoniumlow:Bb1-Ab2",
+"file": "harmoniumlow_Bb1-Ab2.bin",
+"lo": "Bb1",
+"hi": "Ab2",
+"n": 11,
+"kb": 342
+},
+{
+"spec": "kalimba",
+"file": "kalimba.bin",
+"lo": "G3",
+"hi": "F4",
+"n": 11,
+"kb": 352
+},
+{
+"spec": "kalimbatweak",
+"file": "kalimbatweak.bin",
+"lo": "G3",
+"hi": "F4",
+"n": 11,
+"kb": 352
+},
+{
+"spec": "kora",
+"file": "kora.bin",
+"lo": "G3",
+"hi": "F4",
+"n": 11,
+"kb": 352
+},
+{
+"spec": "kora:G3-F4",
+"file": "kora_G3-F4.bin",
+"lo": "G3",
+"hi": "F4",
+"n": 11,
+"kb": 352
+},
+{
+"spec": "lapdulcimer",
+"file": "lapdulcimer.bin",
+"lo": "A4",
+"hi": "G5",
+"n": 11,
+"kb": 316
+},
+{
+"spec": "lapdulcimer:A4-G5",
+"file": "lapdulcimer_A4-G5.bin",
+"lo": "A4",
+"hi": "G5",
+"n": 11,
+"kb": 316
+},
+{
+"spec": "metalperc",
+"file": "metalperc.bin",
+"lo": "D4",
+"hi": "C5",
+"n": 11,
+"kb": 314
+},
+{
+"spec": "metalperc:D4-C5",
+"file": "metalperc_D4-C5.bin",
+"lo": "D4",
+"hi": "C5",
+"n": 11,
+"kb": 314
+},
+{
+"spec": "naflute",
+"file": "naflute.bin",
+"lo": "G4",
+"hi": "F6",
+"n": 23,
+"kb": 715
+},
+{
+"spec": "oboe",
+"file": "oboe.bin",
+"lo": "Bb3",
+"hi": "Ab6",
+"n": 33,
+"kb": 959
+},
+{
+"spec": "oboe:Bb3-G5",
+"file": "oboe_Bb3-G5.bin",
+"lo": "Bb3",
+"hi": "G5",
+"n": 22,
+"kb": 636
+},
+{
+"spec": "oud",
+"file": "oud.bin",
+"lo": "D2",
+"hi": "F4",
+"n": 28,
+"kb": 861
+},
+{
+"spec": "piano",
+"file": "piano.bin",
+"lo": "Bb0",
+"hi": "Db4",
+"n": 28,
+"kb": 829
+},
+{
+"spec": "piano:Bb0-G3",
+"file": "piano_Bb0-G3.bin",
+"lo": "Bb0",
+"hi": "G3",
+"n": 22,
+"kb": 647
+},
+{
+"spec": "piano:C2-E3",
+"file": "piano_C2-E3.bin",
+"lo": "C2",
+"hi": "E3",
+"n": 17,
+"kb": 501
+},
+{
+"spec": "sitar",
+"file": "sitar.bin",
+"lo": "C3",
+"hi": "Bb3",
+"n": 11,
+"kb": 338
+},
+{
+"spec": "sitar:C3-Bb3",
+"file": "sitar_C3-Bb3.bin",
+"lo": "C3",
+"hi": "Bb3",
+"n": 11,
+"kb": 338
+},
+{
+"spec": "sopsax",
+"file": "sopsax.bin",
+"lo": "Ab3",
+"hi": "E6",
+"n": 32,
+"kb": 879
+},
+{
+"spec": "sopsax:Ab3-B4",
+"file": "sopsax_Ab3-B4.bin",
+"lo": "Ab3",
+"hi": "B4",
+"n": 16,
+"kb": 449
+},
+{
+"spec": "sopsax:Bb3-G5",
+"file": "sopsax_Bb3-G5.bin",
+"lo": "Bb3",
+"hi": "G5",
+"n": 22,
+"kb": 612
+},
+{
+"spec": "tabla",
+"file": "tabla.bin",
+"lo": "Ab2",
+"hi": "Gb3",
+"n": 11,
+"kb": 352
+},
+{
+"spec": "tabla:Ab2-Gb3",
+"file": "tabla_Ab2-Gb3.bin",
+"lo": "Ab2",
+"hi": "Gb3",
+"n": 11,
+"kb": 352
+},
+{
+"spec": "thaigong",
+"file": "thaigong.bin",
+"lo": "C4",
+"hi": "C5",
+"n": 13,
+"kb": 401
+},
+{
+"spec": "thaigong:C4-C5",
+"file": "thaigong_C4-C5.bin",
+"lo": "C4",
+"hi": "C5",
+"n": 13,
+"kb": 401
+},
+{
+"spec": "trumpet",
+"file": "trumpet.bin",
+"lo": "E3",
+"hi": "Eb6",
+"n": 32,
+"kb": 958
+},
+{
+"spec": "tuba",
+"file": "tuba.bin",
+"lo": "C1",
+"hi": "C4",
+"n": 33,
+"kb": 943
+},
+{
+"spec": "vibedampen",
+"file": "vibedampen.bin",
+"lo": "C3",
+"hi": "F6",
+"n": 29,
+"kb": 928
+},
+{
+"spec": "vibedampen:Bb3-G5",
+"file": "vibedampen_Bb3-G5.bin",
+"lo": "Bb3",
+"hi": "G5",
+"n": 22,
+"kb": 704
+},
+{
+"spec": "vibedampen:C3-A4",
+"file": "vibedampen_C3-A4.bin",
+"lo": "C3",
+"hi": "A4",
+"n": 22,
+"kb": 704
+},
+{
+"spec": "vibraphone",
+"file": "vibraphone.bin",
+"lo": "C3",
+"hi": "F6",
+"n": 32,
+"kb": 955
+},
+{
+"spec": "vibraphone:Bb3-G5",
+"file": "vibraphone_Bb3-G5.bin",
+"lo": "Bb3",
+"hi": "G5",
+"n": 21,
+"kb": 616
+},
+{
+"spec": "vibraphone:C3-Bb4",
+"file": "vibraphone_C3-Bb4.bin",
+"lo": "C3",
+"hi": "Bb4",
+"n": 22,
+"kb": 674
+},
+{
+"spec": "vibraphone:E4-G5",
+"file": "vibraphone_E4-G5.bin",
+"lo": "E4",
+"hi": "G5",
+"n": 16,
+"kb": 469
+}
+]
