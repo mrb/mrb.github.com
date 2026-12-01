@@ -1,0 +1,160 @@
+/* Melt experiments: one style for all three (miroir, herbarium, isobar), from the Melt Composer
+   design system ("Console Caps"): a module on a mixing desk - warm graphite, ivory legends, recessed
+   readouts, colour only where a desk has it.
+   1. Colour means track identity (a voice, a lane: --track-slot-*), nothing else. Chrome, selection
+      and state are graphite, ivory or a signal (--focus, --led).
+   2. No coloured glow; the recess (a surface one step darker) is the only depth effect.
+   3. Warm graphite and ivory, never neutral grey or pure white.
+   4. One plain weight: regular, no bold, no forced capitals, no tracking. */
+:root {
+  color-scheme: dark;
+  /* Console Caps */
+  --well: #141311;
+  --recess: #1c1a18;
+  --window: #24221f;
+  --chassis: #2b2926;
+  --panel: #34312d;
+  --raised: #3d3a35;
+  --print: #ddd5c4;
+  --print-2: rgba(221, 213, 196, 0.62);
+  --print-dim: #8c8577;
+  --print-faint: #5e5850;
+  --hairline: rgba(221, 213, 196, 0.08);
+  --hairline-strong: rgba(221, 213, 196, 0.13);
+  --hairline-faint: rgba(221, 213, 196, 0.045);
+  --focus: #8eaacb;
+  --on-focus: #141311;
+  --focus-tint: rgba(142, 170, 203, 0.18);
+  --led: #ef5b3a;
+  --destructive-ink: #de6470;
+  --cap-time: #b98a3a;
+  --track-slot-0: #7e8fcd;
+  --track-slot-1: #9874b7;
+  --track-slot-2: #c87b90;
+  --track-slot-3: #74a77b;
+  --track-slot-4: #cf96be;
+  --track-slot-5: #5caeaf;
+  --track-slot-6: #aaa95c;
+  --track-slot-7: #6f8c48;
+  --track-slot-8: #b9b9e4;
+  --track-slot-9: #a14e78;
+  --radius-sm: 4px;
+  --radius-md: 5px;
+  --radius-pill: 11px;
+  --sans: -apple-system, "SF Pro Text", "SF Pro Display", BlinkMacSystemFont, "Inter", system-ui, sans-serif;
+  --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+  --shadow-popover: 0 12px 32px rgba(0, 0, 0, 0.55), 0 1px 0 rgba(221, 213, 196, 0.04) inset;
+
+  /* the names the pages were written with, now Console Caps roles */
+  --ink: var(--print);
+  --soft: var(--print-dim);
+  --line: var(--hairline-strong);
+  --faint: var(--raised);
+  --paper: var(--window);
+  --mark: var(--focus-tint);
+  --serif: var(--sans);
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body {
+  background: var(--window); color: var(--print);
+  font: 13px/1.45 var(--sans); font-weight: 400;
+  -webkit-font-smoothing: antialiased;
+}
+button, select, input { font: inherit; color: inherit; }
+b, strong, h1, h2, h3, th { font-weight: 400; }
+
+/* header: name, place, transport */
+.top {
+  display: flex; align-items: baseline; flex-wrap: wrap; gap: 10px 22px;
+  padding: 16px 24px 12px; border-bottom: 1px solid var(--hairline-strong); background: var(--chassis);
+}
+.top .name { font-weight: 400; font-size: 17px; margin-right: 6px; }
+.top .grow { flex: 1; }
+
+/* labels: the legend role, own casing */
+.label { font-size: 11px; color: var(--print-dim); }
+.soft { color: var(--print-dim); }
+
+/* buttons: a quiet control on the chassis; on = the focus fill */
+.btn {
+  background: rgba(221, 213, 196, 0.04); border: 1px solid var(--hairline-strong); padding: 3px 11px;
+  cursor: pointer; line-height: 1.4; border-radius: var(--radius-md); color: var(--print);
+}
+.btn:hover { background: var(--panel); }
+.btn.on, .btn.primary.on { background: var(--focus); color: var(--on-focus); border-color: var(--focus); }
+.btn:disabled { opacity: .35; cursor: default; }
+.btn.play { min-width: 76px; }
+.link { background: none; border: 0; padding: 0; cursor: pointer; color: var(--print); text-decoration: underline; text-underline-offset: 3px; text-decoration-thickness: 1px; text-decoration-color: var(--print-faint); }
+.x { background: none; border: 0; padding: 0 4px; cursor: pointer; color: var(--print-dim); font-size: 15px; line-height: 1; }
+.x:hover { color: var(--print); }
+
+/* inputs and readouts sit in the recess */
+select, input[type=text], input[type=number] {
+  background: var(--recess); border: 1px solid var(--well); color: var(--print);
+  padding: 2px 6px; border-radius: var(--radius-sm); outline: none;
+}
+select { cursor: pointer; padding-right: 4px; }
+input[type=number] { width: 3.8em; text-align: right; font-variant-numeric: tabular-nums; -moz-appearance: textfield; }
+input[type=number]::-webkit-inner-spin-button { -webkit-appearance: none; }
+input:focus, select:focus { box-shadow: 0 0 0 1px var(--focus); }
+input[type=range] { accent-color: var(--print-dim); }
+
+/* dropdowns = the design system's lane switcher (lanes.js turns every <select> into one) */
+select.ls-src { display: none; }
+.ls {
+  display: inline-flex; align-items: center; gap: 8px; min-width: 0; max-width: 250px; height: 24px; padding: 0 9px;
+  background: var(--recess); border: 0.5px solid var(--hairline-strong); border-radius: var(--radius-md);
+  color: var(--print); font: 11.5px/1 var(--sans); cursor: pointer; text-align: left; vertical-align: middle; outline: none;
+}
+.ls:hover { border-color: var(--print-faint); }
+.ls:focus-visible, .ls.open { box-shadow: 0 0 0 1px var(--focus); }
+.ls:disabled { opacity: .35; cursor: default; }
+.ls-d { width: 6px; height: 6px; flex: 0 0 6px; border-radius: 50%; background: var(--ls-dot, var(--focus)); }
+.ls-l { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ls-c { width: 11px; height: 11px; flex: none; color: var(--print-dim); transition: transform .15s ease; }
+.ls.open .ls-c { transform: rotate(180deg); }
+.ls-pop {
+  position: fixed; z-index: 1000; padding: 5px;
+  background: var(--chassis); border: 0.5px solid var(--hairline-strong); border-radius: 10px; box-shadow: var(--shadow-popover);
+  font-family: var(--sans);
+}
+.ls-pop[hidden] { display: none; }
+.ls-caret { position: absolute; top: -6px; left: var(--ls-caret, 24px); width: 11px; height: 11px; background: var(--chassis);
+  border-left: 0.5px solid var(--hairline-strong); border-top: 0.5px solid var(--hairline-strong); transform: rotate(45deg); }
+.ls-pop.up .ls-caret { top: auto; bottom: -6px; transform: rotate(225deg); }
+.ls-list { position: relative; overflow: auto; overscroll-behavior: contain; }
+.ls-row { position: relative; display: flex; align-items: center; gap: 10px; height: 34px; padding: 0 12px 0 15px; border-radius: 7px;
+  cursor: pointer; font-size: 12.5px; color: var(--print-2); }
+.ls-row .ls-t { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ls-row .ls-d { opacity: .38; }
+.ls-row .ls-rail { position: absolute; left: 4px; top: 8px; bottom: 8px; width: 2.5px; border-radius: 2px; }
+.ls-row .ls-s { flex: none; font-size: 10.5px; color: var(--print-dim); }
+.ls-row.hi { background: var(--hairline); color: var(--print); }
+.ls-row.on { background: var(--focus-tint); color: var(--print); }
+.ls-row.on .ls-rail { background: var(--focus); }
+.ls-row.on .ls-d { opacity: 1; }
+.ls-row.off { opacity: .35; cursor: default; }
+
+mark, .mark { background: var(--focus-tint); color: var(--print); padding: 0 4px; border-radius: 3px; }
+
+/* a strip of news under the header (status only) */
+.note { padding: 8px 24px; border-bottom: 1px solid var(--hairline-strong); background: var(--recess); color: var(--print); }
+.note:empty { display: none; }
+
+/* three columns */
+.cols { display: grid; grid-template-columns: 1fr 1.25fr 1fr; gap: 0; }
+.col { padding: 18px 24px 36px; border-right: 1px solid var(--hairline); min-width: 0; }
+.col:last-child { border-right: 0; }
+.col > .label { display: block; margin-bottom: 12px; }
+
+/* a value bar: a recessed well, an ivory fill */
+.bar { position: relative; height: 3px; background: var(--well); border-radius: 2px; overflow: hidden; }
+.bar i { position: absolute; left: 0; top: 0; bottom: 0; background: var(--print); }
+
+@media (max-width: 900px) {
+  .top { padding: 12px 16px 10px; }
+  .note { padding: 8px 16px; }
+  .cols { grid-template-columns: 1fr; }
+  .col { border-right: 0; border-bottom: 1px solid var(--hairline); padding: 16px 16px 24px; }
+}

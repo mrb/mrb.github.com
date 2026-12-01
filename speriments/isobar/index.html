@@ -1,0 +1,1103 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#2b2926">
+<title>isobar</title>
+<!--
+  isobar — weather history as a continuous signal. Single file, vanilla JS + Web Audio (+ an
+  AudioWorklet) + Web MIDI, no build. A sibling of dendro and herbarium (same lab look).
+
+  TIME
+  · One place and one span of history (week / month / year hourly, decade / since 1940 daily).
+    A playhead moves through it at "data time per bar" (1 h ... 1 year per bar), locked to the
+    tempo, and loops at the end of the span. Values between samples come from a Catmull-Rom
+    spline, so every output moves continuously, however slow the data.
+
+  LANES (up to 4) — each reads one variable through one "read":
+    level    the value (after optional smoothing)
+    anomaly  departure from normal: hourly spans remove a 30-day running mean and the typical
+             daily cycle; multi-year daily spans remove the mean for that day of the year
+    swing    value minus a running mean over 1/12 of the span (weather systems, not seasons)
+    change   rate of change per day
+    rank     percentile within the span (0..1)
+  then normalises it between an input min / max (auto = 1st / 99th percentile, or dragged on
+  the strip) and sends it to one output:
+    melody   n steps per bar, value -> scale degree between a low and a high note
+    rhythm   n steps per bar, value -> Euclidean hits between a min and a max, rotate
+    wave     wavetable drone: the last <cycle> of history around the playhead is one period of
+             the oscillator (AudioWorklet, crossfaded), pitch can follow the value
+    cc       MIDI CC (min..max), or here: tempo (bpm min..max) or tone (master low-pass)
+  Melody / rhythm play here or go to a MIDI channel; MIDI clock (24 ppqn) optional.
+
+  DATA: Open-Meteo historical weather API (ERA5 / ERA5-Land reanalysis, Copernicus), CC BY 4.0,
+  and Open-Meteo geocoding (GeoNames). Open-Meteo weights a request by length (one call per
+  two weeks of data), so one request per place + resolution carries every variable, is kept
+  in IndexedDB, and later visits fetch only the days added since. Places with files made by
+  fetch_data.py (data/index.json + data/<slug>.h.bin / .d.bin beside this page) load from them
+  first; the API then only adds the days since the file. If there is no data (offline, request
+  limit), a seeded stand-in is used and marked "simulated". "csv" saves the span's raw data.
+-->
+<link rel="stylesheet" href="../style.css">
+<style>
+body.plugin #play,body.plugin #restart,body.plugin #tempo,body.plugin #midi{display:none}
+:root{--ink2:var(--soft);--red:var(--destructive-ink);--sig:var(--mark)}
+html,body{height:100%}
+body{display:grid;grid-template-columns:350px 1fr;grid-template-rows:auto 1fr;height:100vh;overflow:hidden;user-select:none;-webkit-user-select:none}
+body{height:100dvh}
+header{grid-column:1/3;display:flex;align-items:center;gap:12px;padding:12px 20px;background:var(--chassis);border-bottom:1px solid var(--well);overflow-x:auto;overflow-y:hidden;scrollbar-width:none}
+header::-webkit-scrollbar{display:none}
+header>*{flex:none}
+.brand{font-size:17px;margin-right:6px}
+button{white-space:nowrap;font-size:12px;background:rgba(221,213,196,.04);border:1px solid var(--hairline-strong);padding:3px 9px;cursor:pointer;line-height:1.4;border-radius:var(--radius-md);color:var(--print)}
+button:hover{background:var(--panel)}
+button.on,button.on:hover{background:var(--focus);border-color:var(--focus);color:var(--on-focus)}
+button:disabled{opacity:.3;pointer-events:none}
+.play{min-width:46px}
+.grp{display:flex;gap:4px;align-items:center}
+.sep{width:1px;align-self:stretch;background:var(--hairline);margin:2px}
+.num{font-size:13px;font-variant-numeric:tabular-nums}
+.k{font-size:11px;color:var(--print-dim)}
+.sp{flex:1}
+input[type=range]{-webkit-appearance:none;appearance:none;width:110px;height:18px;background:transparent;margin:0}
+input[type=range]::-webkit-slider-runnable-track{height:3px;background:var(--well);border-radius:2px}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:8px;height:16px;margin-top:-6.5px;background:var(--print);border:0;border-radius:2px}
+input[type=range]::-moz-range-track{height:3px;background:var(--well);border-radius:2px}
+input[type=range]::-moz-range-thumb{width:8px;height:16px;border-radius:2px;background:var(--print);border:0}
+input[type=text]{font-size:13px;background:var(--recess);border:1px solid var(--well);padding:3px 6px;border-radius:var(--radius-sm);outline:none;min-width:0}
+input[type=text]:focus{box-shadow:0 0 0 1px var(--focus)}
+#place,#midi{max-width:200px;overflow:hidden;text-overflow:ellipsis}
+#midi.lit::before{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--led);margin-right:6px;vertical-align:1px}
+header .grp button{padding:3px 7px}
+
+aside{background:var(--chassis);border-right:1px solid var(--well);overflow:auto;padding:12px 16px 18px}
+.ihd{display:flex;align-items:baseline;gap:8px;border-bottom:1px solid var(--hairline);padding-bottom:5px;margin-bottom:4px}
+.ihd .tt{font-size:17px;line-height:1.3}
+.ihd .sw{width:10px;height:10px;border-radius:2px;display:inline-block;align-self:center}
+.lat{font-size:12px;color:var(--soft);margin:2px 0 6px;min-height:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sim{background:var(--mark);color:var(--ink);padding:0 3px;border-radius:3px}
+.row{display:flex;align-items:center;gap:5px;margin:6px 0;flex-wrap:wrap}
+.row>.k{width:68px;flex:none}
+.sub{border-top:1px solid var(--hairline);margin-top:10px;padding-top:4px}
+.chips{display:flex;flex-wrap:wrap;gap:3px}
+.chips button{padding:2px 6px;font-size:12px;min-width:24px}
+.chips.wide{flex:1;min-width:0}
+.snd button{padding:2px 6px 2px 5px;font-size:12px}
+.snd button i{display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:4px;vertical-align:0}
+.stp{display:flex;align-items:center;gap:2px}
+.stp button{padding:2px 6px;font-size:12px;min-width:22px;touch-action:none}
+.stp .v{min-width:50px;text-align:center;font-size:13px}
+.note{font-size:12px;color:var(--soft);background:none;padding:0;border:0}
+.note.warn{color:var(--red)}
+.row.end{justify-content:flex-end;margin-top:12px}
+
+main{position:relative;min-width:0;min-height:0;display:flex;flex-direction:column}
+#now{flex:none;height:42px;display:flex;align-items:center;gap:14px;padding:0 16px;background:var(--recess);border-bottom:1px solid var(--well)}
+#date{font-size:16px;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#prog{color:var(--soft);font-size:12px;white-space:nowrap}
+#lanes{flex:1;min-height:0;display:flex;flex-direction:column}
+.strip{flex:1 1 0;min-height:96px;position:relative;border-bottom:1px solid var(--hairline)}
+.strip:last-child{border-bottom:0}
+.strip canvas{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none}
+
+#pane{position:fixed;inset:0;background:rgba(20,19,17,.78);display:flex;align-items:center;justify-content:center;z-index:5}
+#pane[hidden]{display:none}
+#pane .box{width:min(560px,92vw);max-height:80vh;overflow:auto;background:var(--chassis);border:1px solid var(--hairline-strong);border-radius:6px;box-shadow:var(--shadow-popover);padding:12px 18px 18px}
+#pane .hd{display:flex;justify-content:space-between;align-items:baseline;border-bottom:1px solid var(--hairline);padding-bottom:4px;margin-bottom:6px}
+#pane .tt{font-size:17px}
+#pane .list{display:flex;flex-direction:column;gap:3px;margin:8px 0}
+#pane .list button{text-align:left;font-size:13px;display:flex;justify-content:space-between;gap:10px}
+#pane .list button span{color:var(--soft)}
+#pane .chips{margin-top:6px}
+#pane p{margin:6px 0 10px;font-size:13px;color:var(--soft)}
+#pane table{border-collapse:collapse;width:100%;font-size:13px}
+#pane td{border-top:1px solid var(--hairline);padding:5px 6px;vertical-align:top}
+#pane td.l{font-size:11px;color:var(--soft);white-space:nowrap}
+#pane a{color:var(--ink)}
+
+@media (max-width:760px){
+  body{grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr) auto}
+  header,aside,main{min-width:0}
+  header{grid-column:1;gap:8px;padding:8px 10px;padding-top:max(8px,env(safe-area-inset-top));-webkit-overflow-scrolling:touch}
+  .brand{font-size:17px;margin-right:0}
+  .sep{display:none}
+  .play{min-width:52px;height:38px}
+  #restart{height:38px;min-width:40px}
+  header button{padding:7px 9px}
+  input[type=range]{width:96px;height:32px}
+  input[type=range]::-webkit-slider-thumb{width:14px;height:26px;margin-top:-13px}
+  main{grid-row:2}
+  aside{grid-row:3;max-height:46vh;border-right:0;border-top:1px solid var(--well);padding:6px 10px max(10px,env(safe-area-inset-bottom))}
+  .chips button,.stp button{min-width:28px;min-height:30px}
+  .strip{min-height:84px}
+  #now{height:36px}
+  #date{font-size:14px}
+  #prog .b{display:none}
+}
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">isobar</div>
+  <div class="grp">
+    <button class="play" id="play" title="play / pause">&#9654;</button>
+    <button id="restart" title="back to the start of the span">&#8634;</button>
+  </div>
+  <div class="sep"></div>
+  <button id="place" title="where the history comes from">&#9678; &hellip;</button>
+  <div class="grp" id="spans"></div>
+  <div class="sep"></div>
+  <div class="grp" id="rates"><span class="k">bar =</span></div>
+  <div class="sep"></div>
+  <div class="grp"><span class="k">tempo</span><input type="range" id="tempo" min="40" max="200" step="1"><span class="num" id="bpm">90</span></div>
+  <div class="sep"></div>
+  <div class="grp" id="scales"></div>
+  <div class="sp"></div>
+  <button id="midi" title="MIDI output and clock">midi</button>
+  <button id="share" title="copy a link to this setup">link</button>
+  <button id="csv" title="download the span's data as CSV">csv</button>
+  <button id="srcbtn">sources</button>
+</header>
+<aside id="insp"></aside>
+<main>
+  <div id="now"><span id="date">&hellip;</span><span id="prog"></span><span class="sp"></span><button id="add" title="add a lane">+ lane</button></div>
+  <div id="lanes"></div>
+</main>
+<div id="pane" hidden><div class="box" id="panebox"></div></div>
+<script>
+'use strict';
+/* ========================================================================================= utils */
+const TAU=Math.PI*2;
+// inside the plugin (JUCE web view): the host plays it, lanes go out as MIDI (see "inside the plugin" below)
+const PLUGIN=!!(window.__JUCE__&&window.__JUCE__.backend);
+// the plugin schedules further ahead: opening its window can hold the page up ~50 ms
+const LOOK=PLUGIN?0.3:0.12, TICK_MS=25;
+function mulberry(a){return function(){a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
+function hashStr(s){let h=2166136261;for(let i=0;i<s.length;i++){h^=s.charCodeAt(i);h=Math.imul(h,16777619)}return h>>>0}
+const clamp=(v,a,b)=>v<a?a:v>b?b:v;
+const lerp=(a,b,u)=>a+(b-a)*u;
+const mod=(a,n)=>((a%n)+n)%n;
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const $=id=>document.getElementById(id);
+const H=3.6e6, DAY=864e5;
+async function getJSON(u){const r=await fetch(u);if(!r.ok)throw new Error('http '+r.status);return r.json()}
+const isoDay=ms=>new Date(ms).toISOString().slice(0,10);
+const parseT=s=>{const [d,t]=s.split('T'),[y,m,dd]=d.split('-').map(Number),[hh,mm]=(t||'0:0').split(':').map(Number);return Date.UTC(y,m-1,dd,hh,mm)};
+let todayUTC=()=>{const d=new Date();return Date.UTC(d.getFullYear(),d.getMonth(),d.getDate())};
+const doyOfMs=ms=>{const d=new Date(ms);return Math.floor((ms-Date.UTC(d.getUTCFullYear(),0,1))/DAY)};
+function hexA(h,a){const n=parseInt(h.slice(1),16);return `rgba(${n>>16},${n>>8&255},${n&255},${a})`}
+function niceStep(x){if(!(x>0))return 1;const p=Math.pow(10,Math.floor(Math.log10(x))),m=x/p;return p*(m<1.5?1:m<3.5?2:m<7.5?5:10)}
+const decOf=s=>s>=1?0:Math.min(4,Math.ceil(-Math.log10(s)-1e-9));
+
+/* ========================================================================================= places */
+const CITIES=[['Lisbon',38.72,-9.14],['London',51.51,-0.13],['Reykjavík',64.15,-21.94],['Tromsø',69.65,18.96],['New York',40.71,-74.01],
+  ['Los Angeles',34.05,-118.24],['Mexico City',19.43,-99.13],['São Paulo',-23.55,-46.63],['Ushuaia',-54.8,-68.3],['Lagos',6.52,3.38],
+  ['Cairo',30.04,31.24],['Nairobi',-1.29,36.82],['Mumbai',19.08,72.88],['Singapore',1.35,103.82],['Tokyo',35.68,139.69],['Sydney',-33.87,151.21]];
+const pkey=p=>p.lat.toFixed(2)+','+p.lon.toFixed(2);
+const DEFAULT_PLACE={name:'London',lat:51.51,lon:-0.13};
+const okPlace=p=>p&&Number.isFinite(+p.lat)&&Number.isFinite(+p.lon)?{name:String(p.name||'').slice(0,60)||`${(+p.lat).toFixed(1)}, ${(+p.lon).toFixed(1)}`,lat:clamp(+p.lat,-90,90),lon:clamp(+p.lon,-180,180),tz:typeof p.tz==='string'?p.tz.slice(0,60):undefined}:null;
+
+/* ========================================================================================= variables, spans */
+const VARS=[
+  {key:'temp', name:'temperature',h:'temperature_2m',       d:'temperature_2m_mean',       unit:'°C',   dec:1},
+  {key:'hum',  name:'humidity',   h:'relative_humidity_2m', d:'relative_humidity_2m_mean', unit:'%',    dec:0},
+  {key:'press',name:'pressure',   h:'pressure_msl',         d:'pressure_msl_mean',         unit:' hPa', dec:0},
+  {key:'wind', name:'wind',       h:'wind_speed_10m',       d:'wind_speed_10m_max',        unit:' km/h',dec:0},
+  {key:'cloud',name:'cloud',      h:'cloud_cover',          d:'cloud_cover_mean',          unit:'%',    dec:0},
+  {key:'rain', name:'rain',       h:'precipitation',        d:'precipitation_sum',         unit:' mm',  dec:1},
+  {key:'sun',  name:'sunlight',   h:'shortwave_radiation',  d:'shortwave_radiation_sum',   unit:' W/m²',dec:0, dunit:' MJ/m²', ddec:1},
+];
+const varBy=k=>VARS.find(v=>v.key===k)||VARS[0];
+const SPANS=[
+  {key:'week',  name:'week',  res:'h',days:7},
+  {key:'month', name:'month', res:'h',days:30},
+  {key:'year',  name:'year',  res:'h',days:365},
+  {key:'decade',name:'decade',res:'d',days:3652},
+  {key:'1940',  name:'1940–', res:'d',from:Date.UTC(1940,0,1)},
+];
+const spanBy=k=>SPANS.find(s=>s.key===k)||SPANS[2];
+const RATES=[[1,'1 h'],[6,'6 h'],[24,'day'],[168,'week'],[730.5,'month'],[8766,'year']]; // hours of data per bar
+const READS=[['level','level'],['anomaly','anomaly'],['swing','swing'],['change','change'],['rank','rank']];
+const SMOOTHS=[[0,'off'],[6,'6 h'],[24,'day'],[168,'week'],[730.5,'month']];
+const CYCLES=[[24,'day'],[168,'week'],[730.5,'month'],[8766,'year'],[87660,'10 y']];
+const MODES=[['melody','melody'],['rhythm','rhythm'],['wave','wave'],['cc','cc']];
+const LANE_COLS=['#7e8fcd','#c87b90','#74a77b','#a14e78'];   // the design system's track palette (slots 0 2 3 9)
+
+/* ========================================================================================= data store */
+const IDB=(()=>{let dbp=null;
+  const open=()=>dbp||(dbp=new Promise((res,rej)=>{const r=indexedDB.open('isobar',1);r.onupgradeneeded=()=>r.result.createObjectStore('ds');r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)}));
+  return{
+    get:async k=>{try{const db=await open();return await new Promise(res=>{const q=db.transaction('ds').objectStore('ds').get(k);q.onsuccess=()=>res(q.result||null);q.onerror=()=>res(null)})}catch(e){return null}},
+    set:async(k,v)=>{try{const db=await open();db.transaction('ds','readwrite').objectStore('ds').put(v,k)}catch(e){}}}})();
+const MEM=new Map();
+let D=null, SP={i0:0,n:0}, dataVer=0, loadSeq=0, apiErr='', apiAt=0, loading=false;
+// a dataset: {res, step, t0 (ms of sample 0: UTC for hourly, the local date as UTC midnight for daily), n, vals:{key:Float32Array}, fetched, tz}
+async function fetchRange(p,res,a,b){
+  const names=VARS.map(v=>res==='h'?v.h:v.d);
+  const u=`https://archive-api.open-meteo.com/v1/archive?latitude=${p.lat.toFixed(3)}&longitude=${p.lon.toFixed(3)}&start_date=${a}&end_date=${b}&${res==='h'?'hourly':'daily'}=${names.join(',')}&timezone=${res==='h'?'GMT':'auto'}`;
+  const r=await fetch(u);let j={};try{j=await r.json()}catch(e){}
+  if(!r.ok||j.error)throw new Error(j.reason||('http '+r.status));
+  const blk=res==='h'?j.hourly:j.daily;if(!blk||!blk.time||!blk.time.length)throw new Error('empty');
+  const n=blk.time.length,vals={};
+  VARS.forEach((v,k)=>{const src=blk[names[k]]||[],o=new Float32Array(n);for(let i=0;i<n;i++)o[i]=src[i]==null?NaN:src[i];vals[v.key]=o});
+  return{res,step:res==='h'?H:DAY,t0:parseT(blk.time[0]),n,vals,tz:res==='d'?j.timezone:undefined};
+}
+function mergeDs(e,c){
+  if(!e)return trimDs(c);
+  const step=e.step,t0=Math.min(e.t0,c.t0),t1=Math.max(e.t0+(e.n-1)*step,c.t0+(c.n-1)*step),n=Math.round((t1-t0)/step)+1,vals={};
+  for(const v of VARS){const o=new Float32Array(n).fill(NaN);
+    const put=(s,src)=>{const off=Math.round((s.t0-t0)/step);const a=s.vals[v.key];if(!a)return;for(let i=0;i<s.n;i++)if(!src||!Number.isNaN(a[i]))o[off+i]=a[i]};
+    put(e,false);put(c,true);vals[v.key]=o}
+  return trimDs({res:e.res,step,t0,n,vals,tz:e.tz||c.tz,fetched:e.fetched,staticAt:e.staticAt});
+}
+function trimDs(e){ // (keeps fetched / staticAt) // drop trailing rows where nothing is known yet; keep hourly sets to ~400 days
+  let n=e.n;const cut=e.res==='h'?Date.now():todayUTC()-DAY;n=Math.max(1,Math.min(n,Math.floor((cut-e.t0)/e.step)+1)); // history only, no forecast-filled hours
+  while(n>1&&VARS.every(v=>Number.isNaN(e.vals[v.key][n-1])))n--;
+  let a=0;if(e.res==='h'&&n>400*24)a=n-400*24;
+  if(a||n!==e.n){for(const v of VARS)e.vals[v.key]=e.vals[v.key].slice(a,n);e.t0+=a*e.step;e.n=n-a}
+  return e;
+}
+function spanStartMs(sp,res){return sp.from!=null?sp.from:todayUTC()-sp.days*DAY+(res==='h'?0:0)}
+// files made by fetch_data.py next to the page: data/index.json + data/<slug>.<h|d>.bin
+let IDX=null;
+async function staticIndex(){if(IDX)return IDX;try{IDX=(await getJSON('data/index.json')).places||[]}catch(e){IDX=[]}return IDX}
+const staticFor=(idx,p)=>idx.find(x=>Math.abs(x.lat-p.lat)<.06&&Math.abs(x.lon-p.lon)<.06)||null;
+async function loadStatic(x,res){
+  try{const r=await fetch(`data/${encodeURIComponent(x.slug)}.${res}.bin`);if(!r.ok)return null;const buf=await r.arrayBuffer(),b=new Uint8Array(buf);
+    const nl=b.indexOf(10);if(nl<0||new TextDecoder().decode(b.subarray(0,6))!=='ISOB1 ')return null;
+    const h=JSON.parse(new TextDecoder().decode(b.subarray(6,nl))),n=h.n,vals={};let off=nl+1;
+    for(const v of h.vars){const a=new Int16Array(buf,off,n),o=new Float32Array(n);for(let i=0;i<n;i++)o[i]=a[i]===-32768?NaN:a[i]/v.scale+v.off;vals[v.key]=o;off+=2*n}
+    for(const v of VARS)if(!vals[v.key])vals[v.key]=new Float32Array(n).fill(NaN);
+    return{res:h.res,step:h.step,t0:h.t0,n,vals,tz:h.tz==='GMT'?undefined:h.tz,fetched:h.fetched}}catch(e){return null}}
+async function loadData(){
+  const p=state.place,sp=spanBy(state.span),res=sp.res,key=pkey(p)+'|'+res,seq=++loadSeq;
+  let e=MEM.get(key);if(!e){e=await IDB.get(key);if(seq!==loadSeq)return;if(e)MEM.set(key,e)}
+  if(e)useDs(e,false);else useDs(null);
+  const A=spanStartMs(sp,res),B=todayUTC(),jobs=[];
+  { // a hosted file first, if this place has one that is newer than what we hold
+    const x=staticFor(await staticIndex(),p);if(seq!==loadSeq)return;
+    if(x&&x.tz&&!p.tz){p.tz=x.tz;save()}
+    if(x&&x[res]&&(!e||e.staticAt!==x[res].fetched)){loading=true;updateDate();const c=await loadStatic(x,res);if(seq!==loadSeq)return;
+      if(c){const was=e&&e.fetched;e=mergeDs(e,c);e.fetched=Math.max(was||0,c.fetched);e.staticAt=c.fetched;useDs(e,false)}}
+  }
+  if(!e)jobs.push([A,B]);
+  else{
+    if(e.t0>A+DAY)jobs.push([A,e.t0]);
+    const end=e.t0+(e.n-1)*e.step;
+    if(Date.now()-(e.fetched||0)>3*H&&end<Date.now()-(res==='h'?3*H:2*DAY))jobs.push([Math.max(A,end-2*DAY),B]);
+  }
+  if(jobs.length&&Date.now()-apiAt<10*60e3&&apiErr&&!e){} // a recent failure: still try (place may differ)
+  loading=jobs.length>0;updateDate();
+  for(const [a,b] of jobs){
+    try{const c=await fetchRange(p,res,isoDay(a),isoDay(b));e=mergeDs(e,c);e.fetched=Date.now();apiErr=''}
+    catch(err){apiErr=String(err&&err.message||err);apiAt=Date.now();break}
+    if(seq!==loadSeq)return;
+  }
+  loading=false;if(seq!==loadSeq)return;
+  if(e){MEM.set(key,e);IDB.set(key,e);useDs(e,false)}
+  else useDs(simDs(p,sp),true);
+  if(res==='h'&&!p.tz)lookTz(p);
+}
+async function lookTz(p){ // the place's time zone, for dates and the daily cycle of hourly data
+  try{const j=await getJSON(`https://api.open-meteo.com/v1/forecast?latitude=${p.lat.toFixed(3)}&longitude=${p.lon.toFixed(3)}&current=temperature_2m&forecast_days=1&timezone=auto`);
+    if(j.timezone&&state.place===p){p.tz=j.timezone;save();for(const k of PROC.keys())PROC.delete(k);updateDate()}}catch(e){}}
+function useDs(e,sim){
+  if(e)e.sim=!!sim;D=e;dataVer++;
+  if(!D){SP={i0:0,n:0};updateDate();buildInsp(true);return}
+  const sp=spanBy(state.span),A=spanStartMs(sp,D.res);
+  const i0=clamp(Math.ceil((A-D.t0)/D.step-1e-6),0,D.n-1);SP={i0,n:D.n-i0};
+  // keep the playhead's date if it is inside the span, else start at the span's start
+  // (in the plugin: the setup's date at the song start, else the span's first midnight - as the plugin's engine does)
+  const raw=PLUGIN?state.t:dT0+(curBeats()-dB0)/4*barMs();
+  if(state.t==null||!(raw>=spanT0()&&raw<=spanT1()+D.step)){if(PLUGIN){dB0=0;dT0=startT();state.t=dT0;save()}else setDataTime(startT())}
+  else if(PLUGIN){dB0=0;dT0=state.t}
+  updateDate();buildInsp();
+}
+const spanT0=()=>D?D.t0+SP.i0*D.step:0;
+function startT(){const a=spanT0();return D&&D.res==='h'?a+mod(-(a/H+tzOffH()),24)*H:a} // hourly spans start at the place's midnight
+const spanT1=()=>D?D.t0+(D.n-1)*D.step:0;
+const spanLenMs=()=>D?SP.n*D.step:1;
+
+/* stand-in when there is no data: seasons, a daily cycle and slow weather noise, seeded by place */
+function declination(doy){return 23.44*Math.PI/180*Math.sin(TAU*(284+doy+1)/365)}
+function sunElev(lat,doy,solarHour){const phi=lat*Math.PI/180,d=declination(doy),h=(solarHour-12)*15*Math.PI/180;
+  return Math.asin(Math.sin(phi)*Math.sin(d)+Math.cos(phi)*Math.cos(d)*Math.cos(h))}
+function dayLength(lat,doy){const x=-Math.tan(lat*Math.PI/180)*Math.tan(declination(doy));return x<=-1?24:x>=1?0:24/Math.PI*Math.acos(x)}
+function simDs(p,sp){
+  const res=sp.res,step=res==='h'?H:DAY,end=todayUTC(),start=spanStartMs(sp,res),n=Math.max(8,Math.floor((end-start)/step)),r=mulberry(hashStr(pkey(p)+res));
+  const lat=p.lat,al=Math.abs(lat),hemi=lat<0?-1:1,vals={};for(const v of VARS)vals[v.key]=new Float32Array(n);
+  const g=()=>(r()+r()+r()+r()-2)*1.73,stepH=step/H,ar=tau=>{const a=Math.exp(-stepH/tau);return[a,Math.sqrt(1-a*a)]};
+  const W={t:0,p:0,w:0,c:0,h:0,q:0},A={t:ar(72),p:ar(96),w:ar(40),c:ar(30),h:ar(48),q:ar(10)};
+  for(let i=0;i<n;i++){
+    for(const k in W)W[k]=A[k][0]*W[k]+A[k][1]*g();
+    const t=start+i*step,doy=doyOfMs(t),hr=res==='h'?mod(new Date(t).getUTCHours()+p.lon/15,24):12;
+    const season=Math.cos(TAU*(doy-196)/365)*hemi,day=res==='h'?Math.cos(TAU*(hr-15)/24):0;
+    const cloud=clamp(55+48*W.c,0,100);
+    vals.temp[i]=27-.45*al+season*.24*al+4*day+3*W.t;
+    vals.press[i]=1013+9*W.p;
+    vals.wind[i]=Math.max(0,13+6*W.w+3*day)*(res==='d'?1.6:1);
+    vals.cloud[i]=cloud;
+    vals.hum[i]=clamp(72-12*day+12*W.h+.12*(cloud-55),12,100);
+    vals.rain[i]=cloud>75&&W.q>.5?(W.q-.5)*2.2*(res==='d'?8:1):0;
+    vals.sun[i]=res==='h'?Math.max(0,Math.sin(sunElev(lat,doy,hr)))*1000*(1-.72*cloud/100)
+      :Math.max(.3,32*Math.max(0,Math.sin(sunElev(lat,doy,12)))*dayLength(lat,doy)/14*(1-.68*cloud/100));
+  }
+  return{res,step,t0:start,n,vals,tz:p.tz};
+}
+
+/* ========================================================================================= time zone + dates */
+const fmtCache=new Map();
+function fmtr(tz,hourly){const k=tz+'|'+hourly;let f=fmtCache.get(k);if(!f){
+  try{f=new Intl.DateTimeFormat('en-GB',Object.assign({timeZone:tz,weekday:'short',day:'numeric',month:'short',year:'numeric'},hourly?{hour:'2-digit',minute:'2-digit',hourCycle:'h23'}:{}))}
+  catch(e){f=new Intl.DateTimeFormat('en-GB',Object.assign({timeZone:'UTC',weekday:'short',day:'numeric',month:'short',year:'numeric'},hourly?{hour:'2-digit',minute:'2-digit',hourCycle:'h23'}:{}))}
+  fmtCache.set(k,f)}return f}
+function tzOffH(){ // hours to add to UTC for local time at the place (now); a fixed offset is enough for a daily profile
+  const p=state.place;if(p&&p.tz){try{const s=new Date().toLocaleString('en-US',{timeZone:p.tz,hourCycle:'h23'});const l=new Date(s+' UTC');return Math.round((l-Date.now())/9e5)/4}catch(e){}}
+  return Math.round((p?p.lon:0)/15)}
+function fmtTime(ms){
+  if(!D)return '…';
+  if(D.res==='d')return fmtr('UTC',false).format(new Date(ms));
+  const p=state.place;return p&&p.tz?fmtr(p.tz,true).format(new Date(ms)):fmtr('UTC',true).format(new Date(ms+tzOffH()*H));
+}
+
+/* ========================================================================================= signal processing */
+function fillNaN(a){const n=a.length,o=new Float32Array(n);let last=-1;
+  for(let i=0;i<n;i++){if(!Number.isNaN(a[i])){if(last<0)for(let k=0;k<i;k++)o[k]=a[i];else for(let k=last+1;k<i;k++)o[k]=a[last]+(a[i]-a[last])*(k-last)/(i-last);o[i]=a[i];last=i}}
+  if(last<0)o.fill(0);else for(let k=last+1;k<n;k++)o[k]=a[last];return o}
+function movAvg(x,w){const n=x.length,c=new Float64Array(n+1);for(let i=0;i<n;i++)c[i+1]=c[i]+x[i];const h=w/2,o=new Float32Array(n);
+  for(let i=0;i<n;i++){const a=Math.max(0,Math.round(i-h)),b=Math.min(n,Math.round(i+h)+1);o[i]=(c[b]-c[a])/(b-a)}return o}
+function quant(sorted,q){const n=sorted.length;if(!n)return 0;const f=clamp(q,0,1)*(n-1),i=Math.floor(f);return sorted[i]+(sorted[Math.min(n-1,i+1)]-sorted[i])*(f-i)}
+const PROC=new Map();
+function proc(L){
+  if(!D||!SP.n)return null;
+  const key=[dataVer,L.var,L.read,L.smooth,SP.i0,SP.n,state.place&&state.place.tz].join('|');
+  let P=PROC.get(L.id);if(P&&P.key===key)return P;
+  const V=varBy(L.var),stepH=D.step/H,n=SP.n;
+  let x=fillNaN(D.vals[V.key].subarray(SP.i0,SP.i0+n));
+  const sw=Math.round((L.smooth||0)/stepH);if(sw>=2)x=movAvg(x,sw);
+  let y,read=L.read;
+  if(read==='anomaly'){
+    if(D.res==='h'){const tr=movAvg(x,30*24),prof=new Float64Array(24),cnt=new Float64Array(24),off=tzOffH(),t0=spanT0();
+      const hr=i=>mod(Math.floor((t0+i*D.step)/H+off),24);
+      for(let i=0;i<n;i++){const h=hr(i);prof[h]+=x[i]-tr[i];cnt[h]++}for(let h=0;h<24;h++)prof[h]/=cnt[h]||1;
+      y=new Float32Array(n);for(let i=0;i<n;i++)y[i]=x[i]-tr[i]-prof[hr(i)]}
+    else if(n>=730){const s=new Float64Array(366),c=new Float64Array(366),t0=spanT0();for(let i=0;i<n;i++){const d=Math.min(365,doyOfMs(t0+i*DAY));s[d]+=x[i];c[d]++}
+      const m=new Float64Array(366);for(let d=0;d<366;d++)m[d]=c[d]?s[d]/c[d]:NaN;
+      const cl=new Float64Array(366);for(let d=0;d<366;d++){let a=0,k=0;for(let j=-7;j<=7;j++){const v=m[mod(d+j,366)];if(!Number.isNaN(v)){a+=v;k++}}cl[d]=k?a/k:0}
+      y=new Float32Array(n);for(let i=0;i<n;i++)y[i]=x[i]-cl[Math.min(365,doyOfMs(t0+i*DAY))]}
+    else read='swing';
+  }
+  if(read==='level')y=x;
+  else if(read==='swing'){const m=movAvg(x,Math.max(3,Math.round(n/12)));y=new Float32Array(n);for(let i=0;i<n;i++)y[i]=x[i]-m[i]}
+  else if(read==='change'){const d=new Float32Array(n),k=24/stepH;for(let i=0;i<n;i++){const a=Math.max(0,i-1),b=Math.min(n-1,i+1);d[i]=b>a?(x[b]-x[a])/(b-a)*k:0}
+    y=movAvg(d,Math.max(2,Math.round(6/stepH)))}
+  else if(read==='rank'){const idx=new Uint32Array(n);for(let i=0;i<n;i++)idx[i]=i;idx.sort((a,b)=>x[a]-x[b]);y=new Float32Array(n);for(let k=0;k<n;k++)y[idx[k]]=n>1?k/(n-1):.5}
+  const s=Float32Array.from(y).sort();
+  let lo=quant(s,.01),hi=quant(s,.99),vlo=quant(s,.002),vhi=quant(s,.998);
+  if(read==='rank'){lo=vlo=0;hi=vhi=1}
+  if(hi-lo<1e-6){lo-=.5;hi+=.5}if(vhi-vlo<1e-6){vlo=lo;vhi=hi}
+  const cum=new Float64Array(n+1);for(let i=0;i<n;i++)cum[i+1]=cum[i]+y[i];
+  P={key,y,cum,n,lo,hi,vlo,vhi,read};PROC.set(L.id,P);return P;
+}
+function yAt(P,f){const n=P.n,y=P.y;f=mod(f,n);const i=Math.floor(f),u=f-i,p0=y[mod(i-1,n)],p1=y[i],p2=y[(i+1)%n],p3=y[(i+2)%n];
+  return .5*(2*p1+(-p0+p2)*u+(2*p0-5*p1+4*p2-p3)*u*u+(-p0+3*p1-3*p2+p3)*u*u*u)}
+const loOf=(L,P)=>L.lo!=null?L.lo:P.lo, hiOf=(L,P)=>L.hi!=null?L.hi:P.hi;
+function normY(L,P,y){const lo=loOf(L,P),hi=hiOf(L,P);let v=hi>lo?(y-lo)/(hi-lo):.5;v=clamp(v,0,1);return L.inv?1-v:v}
+const fAtTime=t=>D?(t-spanT0())/D.step:0;
+function laneV(L,t){const P=proc(L);if(!P)return null;return normY(L,P,yAt(P,fAtTime(t)))}
+function avgY(P,a,b){ // mean of y over samples [a,b) (fractional, wrapping)
+  const n=P.n;if(b-a<1)return yAt(P,(a+b)/2);
+  const S=x=>{const k=Math.floor(x/n),r=x-k*n,i=Math.floor(r),u=r-i;return k*P.cum[n]+P.cum[i]+(i<n?P.y[i]*u:0)};return (S(b)-S(a))/(b-a)}
+function fmtY(L,y){
+  const V=varBy(L.var),daily=D&&D.res==='d',unit=daily&&V.dunit?V.dunit:V.unit,dec=daily&&V.ddec!=null?V.ddec:V.dec,P=PROC.get(L.id),read=P?P.read:L.read;
+  if(read==='rank')return Math.round(y*100)+' %';
+  if(read==='change')return (y>=0?'+':'')+y.toFixed(dec+1)+unit+'/d';
+  if(read==='anomaly'||read==='swing')return (y>=0?'+':'')+y.toFixed(dec)+unit;
+  return y.toFixed(dec)+unit}
+function rangeStep(P){return niceStep((P.vhi-P.vlo)/60)}
+
+/* ========================================================================================= sounds */
+const SOUNDS=[
+  {key:'pluck',  name:'pluck',  col:'#74a77b', oct:0},
+  {key:'marimba',name:'marimba',col:'#c87b90', oct:0},
+  {key:'bell',   name:'bell',   col:'#7e8fcd', oct:1},
+  {key:'glass',  name:'glass',  col:'#9874b7', oct:1},
+  {key:'reed',   name:'reed',   col:'#a14e78', oct:-1},
+  {key:'kick',   name:'kick',   col:'#cf96be', drum:1, gm:36},
+  {key:'snare',  name:'snare',  col:'#6f8c48', drum:1, gm:38},
+  {key:'hat',    name:'hat',    col:'#5caeaf', drum:1, gm:42},
+  {key:'clap',   name:'clap',   col:'#b9b9e4', drum:1, gm:39},
+  {key:'tom',    name:'tom',    col:'#aaa95c', drum:1, gm:45, pitched:1, oct:-1},
+  {key:'rim',    name:'rim',    col:'#5b6d86', drum:1, gm:37},
+];
+const SCALES=[
+  {key:'pent',name:'pentatonic',st:[0,2,4,7,9]},
+  {key:'mpent',name:'minor',st:[0,3,5,7,10]},
+  {key:'dor',name:'dorian',st:[0,2,3,5,7,9,10]},
+  {key:'hira',name:'hirajōshi',st:[0,2,3,7,8]},
+  {key:'whole',name:'whole tone',st:[0,2,4,6,8,10]},
+];
+const NOTE_NAMES=['C','C♯','D','E♭','E','F','F♯','G','A♭','A','B♭','B'];
+const ROOT=50; // D3
+function degMidi(d,oct){const sc=SCALES.find(s=>s.key===state.scale)||SCALES[0],n=sc.st.length;return ROOT+12*Math.floor(d/n)+sc.st[((d%n)+n)%n]+12*(oct||0)}
+const noteName=m=>NOTE_NAMES[((Math.round(m)%12)+12)%12]+(Math.floor(Math.round(m)/12)-1);
+const mtof=m=>440*Math.pow(2,(m-69)/12);
+const TOMS=[41,43,45,47,48,50];
+
+let ctx=null,bus=null,verb=null,tone=null,noiseBuf=null,wtOK=null;const ksCache=new Map();
+const WT_SRC=`class W extends AudioWorkletProcessor{
+  static get parameterDescriptors(){return[{name:'freq',defaultValue:110,automationRate:'k-rate'}]}
+  constructor(){super();this.N=512;this.a=new Float32Array(512);this.b=new Float32Array(512);this.x=1;this.xs=0;this.ph=0;
+    this.port.onmessage=e=>{const k=this.x,a=this.a,b=this.b;for(let i=0;i<512;i++)a[i]=a[i]+(b[i]-a[i])*k;b.set(e.data);this.x=0;this.xs=1/(sampleRate*.07)}}
+  process(_,outs,p){const out=outs[0];if(!out||!out[0])return true;const o=out[0],inc=p.freq[0]*512/sampleRate,a=this.a,b=this.b;
+    for(let i=0;i<o.length;i++){const q=this.ph,j=q|0,u=q-j,j1=(j+1)&511,va=a[j]+(a[j1]-a[j])*u,vb=b[j]+(b[j1]-b[j])*u;
+      o[i]=va+(vb-va)*this.x;if(this.x<1)this.x=Math.min(1,this.x+this.xs);this.ph+=inc;if(this.ph>=512)this.ph-=512}
+    for(let c=1;c<out.length;c++)out[c].set(o);return true}}
+registerProcessor('isobar-wt',W);`;
+function initAudio(){
+  ctx=new (window.AudioContext||window.webkitAudioContext)();
+  const comp=ctx.createDynamicsCompressor();comp.threshold.value=-14;comp.ratio.value=4;comp.attack.value=.003;comp.release.value=.2;
+  const master=ctx.createGain();master.gain.value=.8;comp.connect(master).connect(ctx.destination);
+  tone=ctx.createBiquadFilter();tone.type='lowpass';tone.frequency.value=20000;tone.Q.value=.5;tone.connect(comp);
+  bus=ctx.createGain();bus.gain.value=.55;bus.connect(tone);
+  const r=mulberry(1234),len=Math.floor(ctx.sampleRate*2.2),ir=ctx.createBuffer(2,len,ctx.sampleRate);
+  for(let c=0;c<2;c++){const d=ir.getChannelData(c);for(let i=0;i<len;i++){const t=i/ctx.sampleRate;d[i]=(r()*2-1)*Math.exp(-t*2.8)*(t<.01?t/.01:1)}}
+  const conv=ctx.createConvolver();conv.buffer=ir;verb=ctx.createGain();verb.gain.value=.2;verb.connect(conv).connect(tone);
+  const nr=mulberry(99);noiseBuf=ctx.createBuffer(1,ctx.sampleRate,ctx.sampleRate);const nd=noiseBuf.getChannelData(0);for(let i=0;i<nd.length;i++)nd[i]=nr()*2-1;
+  wtOK=ctx.audioWorklet?ctx.audioWorklet.addModule(URL.createObjectURL(new Blob([WT_SRC],{type:'application/javascript'}))).then(()=>true,()=>false):Promise.resolve(false);
+}
+function ksBuffer(f){
+  const k=Math.round(f*4);if(ksCache.has(k))return ksCache.get(k);
+  const sr=ctx.sampleRate,len=Math.floor(sr*1.4),b=ctx.createBuffer(1,len,sr),d=b.getChannelData(0),N=Math.max(2,Math.round(sr/f)),r=mulberry(k);
+  let lp=0;for(let i=0;i<N;i++){lp=lp*.5+(r()*2-1)*.5;d[i]=lp}
+  for(let i=N;i<len;i++)d[i]=.4985*(d[i-N]+d[i-N-1>=0?i-N-1:0]);
+  ksCache.set(k,b);return b;
+}
+function env(gn,t,a,peak,dec){gn.gain.setValueAtTime(0,t);gn.gain.linearRampToValueAtTime(peak,t+a);gn.gain.setTargetAtTime(0,t+a,dec/4)}
+function osc(type,f,t,dur,dest){const o=ctx.createOscillator();o.type=type;o.frequency.setValueAtTime(f,t);o.connect(dest);o.start(t);o.stop(t+dur);return o}
+function noise(t,dur,dest,off){const s=ctx.createBufferSource();s.buffer=noiseBuf;s.connect(dest);s.start(t,off||0,dur);return s}
+function outNode(gain,dest,wet){const out=ctx.createGain();out.gain.value=gain;out.connect(dest);if(wet)out.connect(verb);return out}
+function playSound(S,midi,t,gain,dest){
+  const f=mtof(midi),key=S.key,out=outNode(gain,dest,!S.drum||key==='tom'||key==='clap');
+  if(key==='pluck'){const s=ctx.createBufferSource();s.buffer=ksBuffer(f);const gn=ctx.createGain();gn.gain.setValueAtTime(.9,t);gn.gain.setTargetAtTime(0,t+.9,.12);s.connect(gn).connect(out);s.start(t);s.stop(t+1.4)}
+  else if(key==='marimba'){const a=ctx.createGain(),b=ctx.createGain();env(a,t,.002,.8,.9);env(b,t,.001,.35,.12);osc('sine',f,t,1.2,a);osc('sine',f*4,t,.3,b);a.connect(out);b.connect(out)}
+  else if(key==='bell'){const gn=ctx.createGain();env(gn,t,.003,.45,2.2);const c=ctx.createOscillator();c.frequency.value=f;const m=ctx.createOscillator();m.frequency.value=f*1.41;const mg=ctx.createGain();
+    mg.gain.setValueAtTime(f*2.2,t);mg.gain.exponentialRampToValueAtTime(f*.05,t+1.4);m.connect(mg).connect(c.frequency);c.connect(gn).connect(out);c.start(t);m.start(t);c.stop(t+2.4);m.stop(t+2.4)}
+  else if(key==='glass'){const a=ctx.createGain(),b=ctx.createGain(),c=ctx.createGain();env(a,t,.012,.4,1.6);osc('sine',f,t,1.8,a);env(b,t,.006,.16,.6);osc('sine',f*2.76,t,1,b);env(c,t,.004,.07,.25);osc('sine',f*5.4,t,.5,c);
+    a.connect(out);b.connect(out);c.connect(out)}
+  else if(key==='reed'){const lp=ctx.createBiquadFilter();lp.type='lowpass';lp.Q.value=6;lp.frequency.setValueAtTime(f*1.2,t);lp.frequency.linearRampToValueAtTime(f*7,t+.02);lp.frequency.setTargetAtTime(f*1.5,t+.03,.12);
+    const gn=ctx.createGain();env(gn,t,.006,.32,.5);osc('sawtooth',f,t,.7,lp);osc('sawtooth',f*1.005,t,.7,lp);lp.connect(gn).connect(out)}
+  else if(key==='kick'){const gn=ctx.createGain();env(gn,t,.002,1.1,.38);const o=ctx.createOscillator();o.frequency.setValueAtTime(160,t);o.frequency.exponentialRampToValueAtTime(44,t+.13);o.connect(gn).connect(out);o.start(t);o.stop(t+.6);
+    const c=ctx.createGain();env(c,t,.0005,.4,.012);osc('square',1200,t,.02,c);c.connect(out)}
+  else if(key==='snare'){const hp=ctx.createBiquadFilter();hp.type='highpass';hp.frequency.value=1300;const gn=ctx.createGain();env(gn,t,.001,.7,.17);noise(t,.3,hp,.1);hp.connect(gn).connect(out);
+    const b=ctx.createGain();env(b,t,.001,.5,.07);const o=osc('triangle',200,t,.15,b);o.frequency.exponentialRampToValueAtTime(160,t+.06);b.connect(out)}
+  else if(key==='hat'){const hp=ctx.createBiquadFilter();hp.type='highpass';hp.frequency.value=7200;const gn=ctx.createGain();env(gn,t,.0008,.55,.045);noise(t,.1,hp,(midi*.013)%.8);hp.connect(gn).connect(out)}
+  else if(key==='clap'){const bp=ctx.createBiquadFilter();bp.type='bandpass';bp.frequency.value=1500;bp.Q.value=1.4;const gn=ctx.createGain();gn.gain.setValueAtTime(0,t);
+    for(const d of [0,.011,.022]){gn.gain.setValueAtTime(.9,t+d);gn.gain.setTargetAtTime(0,t+d+.001,.004)}gn.gain.setValueAtTime(.75,t+.033);gn.gain.setTargetAtTime(0,t+.034,.035);noise(t,.3,bp,.4);bp.connect(gn).connect(out)}
+  else if(key==='tom'){const gn=ctx.createGain();env(gn,t,.002,.9,.32);const o=ctx.createOscillator();o.frequency.setValueAtTime(f*1.7,t);o.frequency.exponentialRampToValueAtTime(f,t+.07);o.connect(gn).connect(out);o.start(t);o.stop(t+.6)}
+  else if(key==='rim'){const bp=ctx.createBiquadFilter();bp.type='bandpass';bp.frequency.value=2100;bp.Q.value=8;const gn=ctx.createGain();env(gn,t,.0005,1.4,.025);noise(t,.05,bp,.2);bp.connect(gn).connect(out);
+    const b=ctx.createGain();env(b,t,.0005,.25,.02);osc('triangle',1650,t,.05,b);b.connect(out)}
+}
+// per-lane nodes: a gain + pan into the bus, and a wavetable voice for wave lanes
+const NODES=new Map();
+function laneNodes(L){
+  let N=NODES.get(L.id);if(N)return N;
+  const g=ctx.createGain();g.gain.value=L.mute?0:L.level;const p=ctx.createStereoPanner?ctx.createStereoPanner():null;
+  if(p){g.connect(p).connect(bus);p.pan.value=[-.35,.35,-.15,.15][state.lanes.indexOf(L)%4]||0}else g.connect(bus);
+  N={g,p,wave:null};NODES.set(L.id,N);return N;
+}
+function waveVoice(L){
+  const N=laneNodes(L);if(N.wave)return N.wave;
+  const lp=ctx.createBiquadFilter();lp.type='lowpass';lp.Q.value=.8;lp.frequency.value=2000;const vg=ctx.createGain();vg.gain.value=0;lp.connect(vg).connect(N.g);vg.connect(verb);
+  let node=null,fallback=null;
+  const W={lp,vg,node:null,set:null,freq:null,last:0};N.wave=W;
+  wtOK.then(ok=>{if(N.wave!==W)return;
+    if(ok){node=new AudioWorkletNode(ctx,'isobar-wt',{numberOfInputs:0,numberOfOutputs:1,outputChannelCount:[1]});node.connect(lp);W.node=node;W.freq=node.parameters.get('freq');W.set=tab=>node.port.postMessage(tab)}
+    else{fallback=ctx.createOscillator();fallback.connect(lp);fallback.start();W.node=fallback;W.freq=fallback.frequency;
+      W.set=tab=>{const re=new Float32Array(33),im=new Float32Array(33);for(let k=1;k<33;k++){let a=0,b=0;for(let i=0;i<512;i+=2){const ph=TAU*k*i/512;a+=tab[i]*Math.cos(ph);b+=tab[i]*Math.sin(ph)}re[k]=a/128;im[k]=b/128}
+        fallback.setPeriodicWave(ctx.createPeriodicWave(re,im,{disableNormalization:true}))}}});
+  return W;
+}
+function dropWave(L){const N=NODES.get(L.id);if(!N||!N.wave)return;const W=N.wave;N.wave=null;const t=ctx.currentTime;W.vg.gain.cancelScheduledValues(t);W.vg.gain.setTargetAtTime(0,t,.05);
+  setTimeout(()=>{try{W.node&&W.node.disconnect();W.node&&W.node.stop&&W.node.stop()}catch(e){}W.lp.disconnect();W.vg.disconnect()},400)}
+function dropLaneNodes(L){if(!ctx)return;dropWave(L);const N=NODES.get(L.id);if(N){setTimeout(()=>{N.g.disconnect();N.p&&N.p.disconnect()},500);NODES.delete(L.id)}}
+
+/* ========================================================================================= MIDI */
+let midiAcc=null,midiOut=null,midiErr='';
+async function midiInit(){
+  if(midiAcc)return true;if(!navigator.requestMIDIAccess){midiErr='no Web MIDI in this browser';return false}
+  try{midiAcc=await navigator.requestMIDIAccess();midiAcc.onstatechange=()=>{pickMidi(state.midi);if(!$('pane').hidden&&paneKind==='midi')openMidi()};pickMidi(state.midi);return true}
+  catch(e){midiErr='MIDI not allowed';return false}
+}
+function pickMidi(name){midiOut=null;if(midiAcc&&name)for(const o of midiAcc.outputs.values())if(o.name===name&&o.state!=='disconnected')midiOut=o;updateHeader();buildInsp(true)}
+function audioToPerf(t){
+  if(ctx.getOutputTimestamp){const o=ctx.getOutputTimestamp();if(o&&o.performanceTime)return o.performanceTime+(t-o.contextTime)*1000}
+  return performance.now()+(t-ctx.currentTime)*1000}
+function sendNote(ch,note,vel,t,gate){
+  if(!midiOut)return;const ts=audioToPerf(t),c=(ch-1)&15,v=clamp(Math.round(vel*127),1,127);
+  try{midiOut.send([0x90|c,note&127,v],ts);midiOut.send([0x80|c,note&127,0],ts+gate*1000)}catch(e){}}
+function sendCC(ch,num,val){if(!midiOut)return;try{midiOut.send([0xB0|((ch-1)&15),num&127,clamp(Math.round(val),0,127)])}catch(e){}}
+let clockTick=0;
+function clockMsg(b,t){if(midiOut&&state.clock&&ctx)try{midiOut.send([b],t==null?undefined:audioToPerf(t))}catch(e){}}
+
+/* ========================================================================================= state */
+const LS='isobar.v1';
+let state={v:1,place:null,span:'year',rate:24,bpm:90,scale:'pent',midi:'',clock:false,t:null,nextId:1,sel:1,lanes:[]};
+function newLane(o={}){
+  const L=Object.assign({id:state.nextId++,var:'temp',read:'level',smooth:0,lo:null,hi:null,inv:false,mode:'melody',level:.8,mute:false,out:0,
+    mSteps:8,mLo:0,mHi:9,mSnd:1,mRep:'all',
+    rSteps:16,rLo:1,rHi:10,rRot:0,rSnd:7,
+    wCyc:168,wNote:-5,wFollow:7,
+    cTo:'tone',cNum:1,cLo:0,cHi:127,tLo:70,tHi:130,oLo:15,oHi:90},o);
+  return L;
+}
+function firstLanes(){
+  state.lanes=[
+    newLane({var:'temp',mode:'melody',mSteps:8,mLo:0,mHi:9,mSnd:1}),
+    newLane({var:'wind',mode:'rhythm',rSteps:16,rLo:1,rHi:10,rSnd:7}),
+    newLane({var:'press',read:'swing',mode:'wave',wCyc:168,wNote:-5,wFollow:7,level:.7}),
+    newLane({var:'cloud',mode:'cc',cTo:'tone',oLo:15,oHi:90,inv:true}),
+  ];state.sel=state.lanes[0].id;
+}
+const laneBy=id=>state.lanes.find(L=>L.id===id);
+const selLane=()=>laneBy(state.sel)||state.lanes[0]||null;
+const colOf=L=>LANE_COLS[state.lanes.indexOf(L)%4]||LANE_COLS[0];
+const letterOf=L=>'ABCD'[state.lanes.indexOf(L)]||'?';
+
+/* ========================================================================================= transport */
+let playing=false,beatAnchor=0,ctxAnchor=0,schedT=0,dB0=0,dT0=0;
+function beatsAt(t){return playing?beatAnchor+Math.max(0,t-ctxAnchor)*state.bpm/60:beatAnchor}
+function curBeats(){return ctx?beatsAt(ctx.currentTime):beatAnchor}
+function timeOfBeat(B){return ctxAnchor+(B-beatAnchor)*60/state.bpm}
+const barMs=()=>state.rate*H;
+function dataTimeAt(B){const raw=dT0+(B-dB0)/4*barMs();if(!D)return raw;const a=spanT0(),len=spanLenMs();return a+mod(raw-a,len)}
+const dataTimeNow=()=>dataTimeAt(curBeats());
+function setDataTime(t){dB0=curBeats();dT0=t;state.t=t;save()}
+function setRate(h){const t=dataTimeNow();state.rate=h;setDataTime(t);updateHeader()}
+function setTempo(bpm,quiet){const B=curBeats();state.bpm=bpm;beatAnchor=B;if(ctx&&playing)ctxAnchor=ctx.currentTime;clockTick=Math.ceil(B*24-1e-9);if(!quiet){$('tempo').value=Math.round(bpm);save()}$('bpm').textContent=Math.round(bpm)}
+function play(){
+  if(!ctx)initAudio();ctx.resume();if(playing)return;
+  ctxAnchor=ctx.currentTime+.05;schedT=ctxAnchor;playing=true;clockTick=Math.ceil(beatAnchor*24-1e-9);
+  if(state.clock)clockMsg(beatAnchor===0&&dataTimeNow()===spanT0()?0xFA:0xFB,ctxAnchor);updateHeader()}
+function pause(){if(!playing)return;const B=beatsAt(ctx.currentTime);dT0=dataTimeAt(B);dB0=B;beatAnchor=B;playing=false;clockMsg(0xFC);state.t=dT0;save();
+  for(const L of state.lanes){const N=NODES.get(L.id);if(N&&N.wave)N.wave.vg.gain.setTargetAtTime(0,ctx.currentTime,.06)}updateHeader()}
+function restart(){const was=playing;if(was)pause();beatAnchor=0;dB0=0;dT0=startT();state.t=dT0;save();updateDate();if(was){play();clockMsg(0xFA,ctxAnchor)}}
+const euclid=(i,h,n)=>h>0&&mod(i*h,n)<h;
+function rhythmHits(L,v){return Math.round(lerp(L.rLo,L.rHi,v))}
+function stepEvent(L,k,B,t){
+  const v=laneV(L,dataTimeAt(B));if(v==null)return;
+  const N=laneNodes(L),out=PLUGIN?state.lanes.indexOf(L)+1:L.out;
+  if(L.mode==='melody'){
+    const deg=Math.round(lerp(L.mLo,L.mHi,v)),S=SOUNDS[L.mSnd],m=degMidi(deg,S.oct);
+    const st=L._st||(L._st={});
+    if(L.mRep==='change'&&st.last===m)return;st.last=m;
+    const vel=.5+.4*v,gate=Math.min(1.2,4/L.mSteps*60/state.bpm*.9);
+    if(out>0)sendNote(out,m,vel,t,gate);else if(!L.mute)playSound(S,m,t,.55*vel,N.g);
+    (L._hist||(L._hist=[])).push({t,m,deg});if(L._hist.length>96)L._hist.splice(0,L._hist.length-96);
+  }else if(L.mode==='rhythm'){
+    const n=L.rSteps,i=mod(k,n),h=rhythmHits(L,v);if(!euclid(mod(i+L.rRot,n),h,n))return;
+    const S=SOUNDS[L.rSnd],acc=i===0?1:i%(n/4)===0?.82:.66,m=S.pitched?degMidi(Math.round(lerp(L.mLo,L.mHi,v)),-1):60;
+    if(out>0)sendNote(out,S.pitched?TOMS[Math.min(5,Math.floor(v*6))]:S.gm,acc,t,.05);else if(!L.mute)playSound(S,m,t,.6*acc,N.g);
+    (L._hits||(L._hits=[])).push(t);if(L._hits.length>32)L._hits.shift();
+  }
+}
+function waveTable(L,P,t){
+  const tab=new Float32Array(512),Wn=Math.max(4,Math.min(P.n,L.wCyc*H/D.step)),f1=fAtTime(t),f0=f1-Wn,w=Wn/512,lo=loOf(L,P),hi=hiOf(L,P),sp=hi-lo||1;
+  let m=0;for(let j=0;j<512;j++){const a=f0+j*w,y=w>=1?avgY(P,a,a+w):yAt(P,a+w/2);let v=clamp((y-lo)/sp,0,1)*2-1;if(L.inv)v=-v;tab[j]=v;m+=v}
+  const e0=tab[0],e1=tab[511];m/=512;let pk=0;for(let j=0;j<512;j++){tab[j]-=m+(e1-e0)*(j/511-.5);pk=Math.max(pk,Math.abs(tab[j]))}
+  const s=1/Math.max(pk,.3);for(let j=0;j<512;j++)tab[j]*=s;return tab}
+let lastTick=0;
+function tick(){
+  if(!ctx||PLUGIN)return;const now=ctx.currentTime;
+  if(playing){
+    const end=now+LOOK,B0=beatsAt(schedT),B1=beatsAt(end);
+    for(const L of state.lanes){if(L.mode!=='melody'&&L.mode!=='rhythm')continue;const steps=L.mode==='melody'?L.mSteps:L.rSteps,per=4/steps;
+      for(let k=Math.ceil(B0/per-1e-9);k*per<B1;k++)stepEvent(L,k,k*per,timeOfBeat(k*per))}
+    if(state.clock&&midiOut){while(clockTick/24<B1){clockMsg(0xF8,timeOfBeat(clockTick/24));clockTick++}}
+    schedT=end;
+  }
+  // continuous outputs
+  const t=dataTimeNow();let toneF=20000,tempoSet=null;
+  for(const L of state.lanes){
+    const N=laneNodes(L);N.g.gain.setTargetAtTime(L.mute?0:L.level,now,.03);
+    if(L.mode!=='wave'&&N.wave)dropWave(L);
+    const v=laneV(L,t);if(v==null)continue;L._v=v;
+    if(L.mode==='wave'){
+      const W=waveVoice(L);if(!W.set)continue;const P=proc(L);
+      if(now-W.last>.045){W.last=now;const tab=waveTable(L,P,t);W.set(tab);L._tab=tab}
+      const f=mtof(degMidi(L.wNote,-1)+L.wFollow*v);W.freq.setTargetAtTime(f,now,.06);W.lp.frequency.setTargetAtTime(clamp(f*14,300,9000),now,.08);
+      W.vg.gain.setTargetAtTime(playing?.3:0,now,.08);
+    }else if(L.mode==='cc'&&playing){
+      if(L.cTo==='midi'){const val=Math.round(lerp(L.cLo,L.cHi,v));if(val!==L._cc){L._cc=val;sendCC(L.out||1,L.cNum,val)}}
+      else if(L.cTo==='tempo')tempoSet=lerp(L.tLo,L.tHi,v);
+      else if(L.cTo==='tone')toneF=Math.min(toneF,200*Math.pow(90,lerp(L.oLo,L.oHi,v)/100));
+    }
+  }
+  if(tone)tone.frequency.setTargetAtTime(toneF,now,.08);
+  if(tempoSet!=null&&Math.abs(tempoSet-state.bpm)>.05)setTempo(tempoSet,true);
+}
+setInterval(tick,TICK_MS);
+
+/* ========================================================================================= save, share */
+let saveT=0,ready=false;
+function snapshot(){return{v:1,place:state.place,span:state.span,rate:state.rate,bpm:Math.round(state.bpm),scale:state.scale,midi:state.midi,clock:state.clock,t:state.t,nextId:state.nextId,sel:state.sel,
+  lanes:state.lanes.map(L=>{const o={};for(const k in L)if(k[0]!=='_')o[k]=L[k];return o})}}
+function save(){if(!ready)return;clearTimeout(saveT);saveT=setTimeout(()=>{try{localStorage.setItem(LS,JSON.stringify(snapshot()))}catch(e){}dropStaleHash()},300)}
+function restore(s,keepLocal){
+  if(!s||s.v!==1||!Array.isArray(s.lanes))return false;
+  const pl=okPlace(s.place);if(pl)state.place=pl;
+  if(SPANS.some(x=>x.key===s.span))state.span=s.span;
+  if(RATES.some(r=>r[0]===s.rate))state.rate=s.rate;
+  state.bpm=clamp(+s.bpm||90,40,200);if(SCALES.some(x=>x.key===s.scale))state.scale=s.scale;
+  if(!keepLocal){state.midi=String(s.midi||'');state.clock=!!s.clock}
+  state.lanes=[];state.nextId=1;
+  for(const o of s.lanes.slice(0,4)){const L=newLane();for(const k in L)if(k!=='id'&&o[k]!=null&&typeof o[k]===typeof L[k])L[k]=o[k];
+    if(o.lo!=null&&Number.isFinite(+o.lo))L.lo=+o.lo;if(o.hi!=null&&Number.isFinite(+o.hi))L.hi=+o.hi;
+    if(!VARS.some(v=>v.key===L.var))L.var='temp';if(!READS.some(r=>r[0]===L.read))L.read='level';if(!MODES.some(m=>m[0]===L.mode))L.mode='melody';
+    L.mSnd=clamp(L.mSnd|0,0,4);L.rSnd=clamp(L.rSnd|0,5,10);L.out=clamp(L.out|0,0,16);L.level=clamp(+L.level,0,1);state.lanes.push(L)}
+  state.sel=(state.lanes[Math.max(0,s.lanes.findIndex(o=>o.id===s.sel))]||state.lanes[0]||{}).id;
+  state.t=Number.isFinite(+s.t)?+s.t:null;dT0=state.t||0;dB0=0;
+  return state.lanes.length>0;
+}
+function packState(){const s=snapshot();delete s.midi;delete s.clock;delete s.nextId;if(s.place)s.place={name:s.place.name,lat:+s.place.lat.toFixed(3),lon:+s.place.lon.toFixed(3),tz:s.place.tz};return JSON.stringify(s)}
+const b64u=bytes=>{let s='';for(const b of bytes)s+=String.fromCharCode(b);return btoa(s).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'')};
+const unb64u=t=>Uint8Array.from(atob(t.replace(/-/g,'+').replace(/_/g,'/')),c=>c.charCodeAt(0));
+async function pipe(bytes,stream){return new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(stream)).arrayBuffer())}
+let hashPack=null;
+function dropStaleHash(){if(hashPack&&packState()!==hashPack){hashPack=null;history.replaceState(null,'',location.pathname+location.search)}}
+async function share(){
+  const raw=new TextEncoder().encode(packState());let h;
+  try{h='z'+b64u(await pipe(raw,new CompressionStream('deflate-raw')))}catch(e){h='j'+b64u(raw)}
+  hashPack=packState();history.replaceState(null,'',location.pathname+location.search+'#s='+h);
+  const b=$('share');try{await navigator.clipboard.writeText(location.href);b.textContent='copied'}catch(e){b.textContent='in address bar'}setTimeout(()=>b.textContent='link',1400);
+}
+async function openHash(){
+  const m=location.hash.match(/^#s=([zj][A-Za-z0-9_-]+)/);if(!m)return false;
+  try{const h=m[1],raw=unb64u(h.slice(1));const s=JSON.parse(new TextDecoder().decode(h[0]==='z'?await pipe(raw,new DecompressionStream('deflate-raw')):raw));
+    if(restore(s,true)){hashPack=packState();return true}}catch(e){}return false}
+
+function downloadCSV(){
+  if(!D||!SP.n)return;const daily=D.res==='d',p=state.place||DEFAULT_PLACE;
+  const head=['time'+(daily?'':' (UTC)')].concat(VARS.map(v=>`${v.name} (${((daily&&v.dunit)||v.unit).trim()})`));
+  const rows=[head.join(',')],f=x=>Number.isNaN(x)?'':String(Math.round(x*100)/100);
+  for(let i=SP.i0;i<D.n;i++){const t=new Date(D.t0+i*D.step).toISOString();rows.push([daily?t.slice(0,10):t.slice(0,16)].concat(VARS.map(v=>f(D.vals[v.key][i]))).join(','))}
+  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([rows.join('\n')+'\n'],{type:'text/csv'}));
+  a.download=`isobar_${p.name.normalize('NFKD').replace(/[^\w]+/g,'-').toLowerCase()}_${state.span}${D.sim?'_simulated':''}.csv`;document.body.appendChild(a);a.click();
+  setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},1000)}
+
+/* ========================================================================================= header */
+function buildHeader(){
+  $('play').onclick=()=>playing?pause():play();
+  $('restart').onclick=restart;
+  const spans=$('spans');spans.innerHTML=SPANS.map(s=>`<button data-k="${s.key}">${s.name}</button>`).join('');
+  spans.onclick=e=>{const b=e.target.closest('button');if(!b||b.dataset.k===state.span)return;const t=dataTimeNow();state.span=b.dataset.k;dT0=t;dB0=curBeats();save();updateHeader();loadData()};
+  const rates=$('rates');rates.insertAdjacentHTML('beforeend',RATES.map(([h,n])=>`<button data-h="${h}">${n}</button>`).join(''));
+  rates.onclick=e=>{const b=e.target.closest('button');if(b)setRate(+b.dataset.h)};
+  const sc=$('scales');sc.innerHTML=SCALES.map(s=>`<button data-k="${s.key}">${s.name}</button>`).join('');
+  sc.onclick=e=>{const b=e.target.closest('button');if(!b)return;state.scale=b.dataset.k;save();updateHeader();buildInsp()};
+  const tp=$('tempo');tp.value=state.bpm;tp.oninput=()=>setTempo(+tp.value);
+  $('place').onclick=openPlace;$('midi').onclick=openMidi;$('srcbtn').onclick=openSources;$('share').onclick=share;$('csv').onclick=downloadCSV;
+  $('add').onclick=addLane;
+  $('pane').onclick=e=>{if(e.target.id==='pane'||e.target.dataset.close)$('pane').hidden=true};
+  document.addEventListener('keydown',e=>{if(e.target.tagName==='INPUT')return;if(e.code==='Space'){e.preventDefault();playing?pause():play()}});
+}
+function updateHeader(){
+  const pb=$('play');pb.innerHTML=playing?'&#10074;&#10074;':'&#9654;';
+  for(const b of $('spans').children)b.classList.toggle('on',b.dataset.k===state.span);
+  for(const b of $('rates').querySelectorAll('button'))b.classList.toggle('on',+b.dataset.h===state.rate);
+  for(const b of $('scales').children)b.classList.toggle('on',b.dataset.k===state.scale);
+  $('place').innerHTML='&#9678; '+esc((state.place||DEFAULT_PLACE).name);
+  const mb=$('midi');mb.textContent=midiOut?midiOut.name:'midi';mb.classList.toggle('lit',!!midiOut);
+  $('tempo').value=Math.round(state.bpm);$('bpm').textContent=Math.round(state.bpm);
+  $('add').disabled=state.lanes.length>=4;
+}
+function updateDate(){
+  const dt=$('date'),pg=$('prog');
+  if(!D){dt.textContent=loading?'…':'';pg.textContent='';return}
+  const t=dataTimeNow();dt.textContent=fmtTime(t);
+  const bars=SP.n*D.step/barMs(),at=(t-spanT0())/barMs();
+  pg.innerHTML=`<span class="b">bar ${Math.floor(at)+1} / ${Math.ceil(bars)}</span>`+(D.sim?' · <span class="sim">simulated</span>':'')+(loading?' · …':'');
+}
+
+/* ========================================================================================= panes */
+let paneKind='';
+function showPane(kind,html){paneKind=kind;$('panebox').innerHTML=html;$('pane').hidden=false}
+function openPlace(){
+  const cur=state.place||DEFAULT_PLACE;
+  showPane('place',`<div class="hd"><span class="tt">place</span><button data-close="1">close</button></div>
+    <input type="text" id="q" placeholder="${esc(cur.name)}" autocomplete="off" spellcheck="false" style="width:100%">
+    <div class="list" id="qres"></div>
+    <div class="chips" id="cities">${CITIES.map(([n],i)=>`<button data-c="${i}" class="${cur.name===n?'on':''}">${esc(n)}</button>`).join('')}</div>`);
+  const set=p=>{setPlace(p);$('pane').hidden=true};
+  $('cities').onclick=e=>{const b=e.target.closest('button');if(!b)return;const c=CITIES[+b.dataset.c];set({name:c[0],lat:c[1],lon:c[2]})};
+  let found=[],qt=0;
+  $('q').oninput=e=>{clearTimeout(qt);const q=e.target.value.trim();if(q.length<2){$('qres').innerHTML='';return}
+    qt=setTimeout(async()=>{try{const j=await getJSON(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(q)}&count=6&language=en&format=json`);
+      found=(j.results||[]).map(x=>({name:x.name,lat:x.latitude,lon:x.longitude,tz:x.timezone,sub:[x.admin1,x.country].filter(Boolean).join(', ')}));
+      $('qres').innerHTML=found.map((x,i)=>`<button data-i="${i}">${esc(x.name)}<span>${esc(x.sub)} · ${x.lat.toFixed(1)}, ${x.lon.toFixed(1)}</span></button>`).join('')||'<p>—</p>'}
+      catch(err){$('qres').innerHTML='<p>no connection</p>'}},300)};
+  $('q').onkeydown=e=>{if(e.key==='Enter'&&found[0])set(found[0])};
+  $('qres').onclick=e=>{const b=e.target.closest('button');if(b)set(found[+b.dataset.i])};
+  setTimeout(()=>$('q').focus(),30);
+}
+function setPlace(p){state.place=okPlace(p);for(const L of state.lanes){L.lo=L.hi=null}PROC.clear();save();updateHeader();loadData()}
+async function openMidi(){
+  const ok=await midiInit();
+  if(!ok){showPane('midi',`<div class="hd"><span class="tt">midi</span><button data-close="1">close</button></div><p>${esc(midiErr)}</p>`);return}
+  const outs=[...midiAcc.outputs.values()].filter(o=>o.state!=='disconnected');
+  showPane('midi',`<div class="hd"><span class="tt">midi out</span><button data-close="1">close</button></div>
+    <div class="list" id="mouts"><button data-n="" class="${midiOut?'':'on'}">none</button>${outs.map(o=>`<button data-n="${esc(o.name)}" class="${midiOut&&midiOut.id===o.id?'on':''}">${esc(o.name)}<span>${esc(o.manufacturer||'')}</span></button>`).join('')}</div>
+    <div class="row"><span class="k">clock</span><div class="chips"><button data-clk="0" class="${state.clock?'':'on'}">off</button><button data-clk="1" class="${state.clock?'on':''}">send</button></div></div>`);
+  $('panebox').onclick=e=>{const b=e.target.closest('button');if(!b||b.dataset.close)return;
+    if(b.dataset.n!=null){state.midi=b.dataset.n;pickMidi(state.midi)}
+    else if(b.dataset.clk!=null){state.clock=b.dataset.clk==='1';if(state.clock&&playing){clockTick=Math.ceil(curBeats()*24);clockMsg(0xFB)}}
+    save();openMidi()};
+}
+function openSources(){
+  showPane('src',`<div class="hd"><span class="tt">sources</span><button data-close="1">close</button></div>
+  <table>
+  <tr><td class="l">cc by 4.0</td><td><a href="https://open-meteo.com/en/docs/historical-weather-api" target="_blank" rel="noopener">Open-Meteo historical weather</a>, place search</td><td>Open-Meteo.com</td></tr>
+  <tr><td class="l">cc by 4.0</td><td>ERA5 and ERA5-Land reanalysis</td><td>Copernicus Climate Change Service</td></tr>
+  <tr><td class="l">cc by 4.0</td><td>Place names: <a href="https://www.geonames.org/" target="_blank" rel="noopener">GeoNames</a></td><td>GeoNames</td></tr>
+  ${D?`<tr><td class="l">${D.sim?'simulated':'data'}</td><td>${esc((state.place||DEFAULT_PLACE).name)} · ${D.res==='h'?'hourly':'daily'} · ${esc(fmtTime(spanT0()))} – ${esc(fmtTime(spanT1()))}</td><td>${SP.n.toLocaleString('en')} samples</td></tr>`:''}
+  ${apiErr?`<tr><td class="l">last request</td><td colspan="2">${esc(apiErr)}</td></tr>`:''}
+  </table>`);
+}
+
+/* ========================================================================================= inspector */
+const chip=(f,v,on,txt,title)=>`<button data-f="${f}" data-v="${v}" class="${on?'on':''}"${title?` title="${esc(title)}"`:''}>${txt}</button>`;
+const stp=(f,txt)=>`<span class="stp"><button data-s="${f}" data-d="-1">&#9666;</button><span class="num v" data-val="${f}">${txt}</span><button data-s="${f}" data-d="1">&#9656;</button></span>`;
+function fieldText(L,f){
+  const P=proc(L);
+  switch(f){
+    case 'lo':return P?fmtY(L,loOf(L,P)):'…';case 'hi':return P?fmtY(L,hiOf(L,P)):'…';
+    case 'mLo':return noteName(degMidi(L.mLo,SOUNDS[L.mSnd].oct));case 'mHi':return noteName(degMidi(L.mHi,SOUNDS[L.mSnd].oct));
+    case 'rLo':return String(L.rLo);case 'rHi':return String(L.rHi);case 'rRot':return String(L.rRot);
+    case 'wNote':return noteName(degMidi(L.wNote,-1));
+    case 'cNum':return 'cc '+L.cNum;case 'cLo':return String(L.cLo);case 'cHi':return String(L.cHi);
+    case 'tLo':return L.tLo+' bpm';case 'tHi':return L.tHi+' bpm';case 'oLo':return L.oLo+' %';case 'oHi':return L.oHi+' %';
+    case 'ch':return 'ch '+(L.out||1);
+  }return ''}
+function stepField(L,f,d){
+  const P=proc(L);
+  switch(f){
+    case 'lo':case 'hi':{if(!P)return;const s=rangeStep(P),lo=loOf(L,P),hi=hiOf(L,P),r=x=>Math.round(x/s)*s;
+      if(f==='lo')L.lo=Math.min(r(lo)+d*s,hi-s);else L.hi=Math.max(r(hi)+d*s,lo+s);if(L.lo==null)L.lo=lo;if(L.hi==null)L.hi=hi;break}
+    case 'mLo':L.mLo=clamp(L.mLo+d,-12,L.mHi);break;case 'mHi':L.mHi=clamp(L.mHi+d,L.mLo,24);break;
+    case 'rLo':L.rLo=clamp(L.rLo+d,0,L.rHi);break;case 'rHi':L.rHi=clamp(L.rHi+d,L.rLo,L.rSteps);break;
+    case 'rRot':L.rRot=mod(L.rRot+d,L.rSteps);break;
+    case 'wNote':L.wNote=clamp(L.wNote+d,-12,14);break;
+    case 'cNum':L.cNum=clamp(L.cNum+d,0,119);break;case 'cLo':L.cLo=clamp(L.cLo+d,0,L.cHi);break;case 'cHi':L.cHi=clamp(L.cHi+d,L.cLo,127);break;
+    case 'tLo':L.tLo=clamp(L.tLo+d,40,L.tHi);break;case 'tHi':L.tHi=clamp(L.tHi+d,L.tLo,200);break;
+    case 'oLo':L.oLo=clamp(L.oLo+d,0,L.oHi);break;case 'oHi':L.oHi=clamp(L.oHi+d,L.oLo,100);break;
+    case 'ch':L.out=mod((L.out||1)-1+d,16)+1;break;
+  }
+}
+function latLine(L){
+  const P=proc(L),bits=[];
+  if(!D)bits.push(loading?'…':'');else if(P){const y=yAt(P,fAtTime(dataTimeNow()));bits.push(esc(fmtY(L,y)));if(D.sim)bits.push('<span class="sim">simulated</span>')}
+  return bits.join(' · ')}
+function buildInsp(soft){
+  const el=$('insp'),L=selLane();
+  if(!L){el.innerHTML='';return}
+  if(soft&&el.dataset.id==String(L.id)){const l=el.querySelector('.lat');if(l)l.innerHTML=latLine(L);for(const s of el.querySelectorAll('[data-val]'))s.textContent=fieldText(L,s.dataset.val);return}
+  el.dataset.id=L.id;
+  const V=varBy(L.var),col=colOf(L),rows=[];
+  const vars=VARS.map(v=>chip('var',v.key,L.var===v.key,v.name)).join('');
+  const reads=READS.map(([k,n])=>chip('read',k,L.read===k,n)).join('');
+  const stepH=D?D.step/H:1,smooths=SMOOTHS.filter(([h])=>h===0||(h/stepH>=2&&h/stepH<=SP.n/4)).map(([h,n])=>chip('smooth',h,L.smooth===h,n)).join('');
+  const modes=MODES.map(([k,n])=>chip('mode',k,L.mode===k,n)).join('');
+  rows.push(`<div class="ihd"><i class="sw" style="background:${col}"></i><span class="tt">${letterOf(L)} · ${esc(V.name)}</span><span class="sp"></span><span class="k">${esc(L.read)} &rarr; ${esc(L.mode)}</span></div>
+    <div class="lat">${latLine(L)}</div>
+    <div class="row"><span class="k">data</span><div class="chips wide">${vars}</div></div>
+    <div class="row"><span class="k">read</span><div class="chips wide">${reads}</div></div>
+    <div class="row"><span class="k">smooth</span><div class="chips wide">${smooths}</div></div>
+    <div class="row"><span class="k">max</span>${stp('hi',fieldText(L,'hi'))}<span class="sp"></span>${chip('auto',1,L.lo==null&&L.hi==null,'auto')}${chip('inv',1,L.inv,'flip','high values play low')}</div>
+    <div class="row"><span class="k">min</span>${stp('lo',fieldText(L,'lo'))}</div>
+    <div class="row sub"><span class="k">out</span><div class="chips wide">${modes}</div></div>`);
+  const snd=(drum,f,cur)=>SOUNDS.map((x,i)=>!!x.drum===drum?`<button data-f="${f}" data-v="${i}" class="${cur===i?'on':''}"><i style="background:${x.col}"></i>${x.name}</button>`:'').join('');
+  // in the plugin every lane sends on its own channel (1-4), so the web page's send row is left out
+  const midiRow=(def)=>PLUGIN?'':`<div class="row"><span class="k">send</span><div class="chips">${chip('out',0,L.out===0,'here')}${chip('out',L.out||def,L.out>0,'midi')}</div>${L.out>0?stp('ch',fieldText(L,'ch'))+`<span class="note${midiOut?'':' warn'}">${midiOut?'':'no port'}</span>`:''}</div>`;
+  if(L.mode==='melody'){
+    rows.push(`<div class="row"><span class="k">steps</span><div class="chips">${[1,2,3,4,6,8,12,16].map(n=>chip('mSteps',n,L.mSteps===n,n)).join('')}</div></div>
+    <div class="row"><span class="k">notes</span>${stp('mLo',fieldText(L,'mLo'))}<span class="note">to</span>${stp('mHi',fieldText(L,'mHi'))}</div>
+    <div class="row"><span class="k">repeat</span><div class="chips">${chip('mRep','all',L.mRep==='all','every step')}${chip('mRep','change',L.mRep==='change','on change')}</div></div>
+    <div class="row"><span class="k">voice</span><div class="chips snd wide">${snd(false,'mSnd',L.mSnd)}</div></div>${midiRow(1)}`);
+  }else if(L.mode==='rhythm'){
+    rows.push(`<div class="row"><span class="k">steps</span><div class="chips">${[8,12,16].map(n=>chip('rSteps',n,L.rSteps===n,n)).join('')}</div></div>
+    <div class="row"><span class="k">hits</span>${stp('rLo',fieldText(L,'rLo'))}<span class="note">to</span>${stp('rHi',fieldText(L,'rHi'))}</div>
+    <div class="row"><span class="k">rotate</span>${stp('rRot',fieldText(L,'rRot'))}</div>
+    <div class="row"><span class="k">drum</span><div class="chips snd wide">${snd(true,'rSnd',L.rSnd)}</div></div>${midiRow(10)}`);
+  }else if(L.mode==='wave'){
+    const cyc=CYCLES.filter(([h])=>h/stepH>=4&&h/stepH<=SP.n).map(([h,n])=>chip('wCyc',h,L.wCyc===h,n)).join('')||chip('wCyc',L.wCyc,true,'span');
+    rows.push(`<div class="row"><span class="k">cycle</span><div class="chips">${cyc}</div></div>
+    <div class="row"><span class="k">note</span>${stp('wNote',fieldText(L,'wNote'))}</div>
+    <div class="row"><span class="k">follow</span><div class="chips">${[[0,'off'],[2,'step'],[7,'5th'],[12,'oct'],[24,'2 oct']].map(([n,t])=>chip('wFollow',n,L.wFollow===n,t)).join('')}</div></div>`);
+  }else{
+    rows.push(`<div class="row"><span class="k">to</span><div class="chips">${chip('cTo','midi',L.cTo==='midi','midi cc')}${chip('cTo','tempo',L.cTo==='tempo','tempo')}${chip('cTo','tone',L.cTo==='tone','tone')}</div></div>`);
+    if(L.cTo==='midi')rows.push(`<div class="row"><span class="k">cc</span>${stp('cNum',fieldText(L,'cNum'))}${stp('ch',fieldText(L,'ch'))}<span class="note${midiOut?'':' warn'}">${midiOut?'':'no port'}</span></div>
+      <div class="row"><span class="k">range</span>${stp('cLo',fieldText(L,'cLo'))}<span class="note">to</span>${stp('cHi',fieldText(L,'cHi'))}</div>`);
+    else if(L.cTo==='tempo')rows.push(`<div class="row"><span class="k">range</span>${stp('tLo',fieldText(L,'tLo'))}<span class="note">to</span>${stp('tHi',fieldText(L,'tHi'))}</div>`);
+    else rows.push(`<div class="row"><span class="k">range</span>${stp('oLo',fieldText(L,'oLo'))}<span class="note">to</span>${stp('oHi',fieldText(L,'oHi'))}</div>`);
+  }
+  rows.push(`<div class="row sub"><span class="k">level</span><input type="range" id="lvl" min="0" max="100" value="${Math.round(L.level*100)}">${chip('mute',1,L.mute,'mute')}</div>
+    <div class="row end"><button data-a="del"${state.lanes.length<2?' disabled':''}>remove lane</button></div>`);
+  el.innerHTML=rows.join('');
+  $('lvl').oninput=e=>{const R=selLane();if(R){R.level=e.target.value/100;save()}};
+}
+function inspClick(ev){
+  const b=ev.target.closest('button');if(!b||b.dataset.s)return;const L=selLane();if(!L)return;
+  const f=b.dataset.f,v=b.dataset.v,a=b.dataset.a;
+  if(a==='del'){removeLane(L.id);return}
+  if(f==='var'){L.var=v;L.lo=L.hi=null}
+  else if(f==='read'){L.read=v;L.lo=L.hi=null}
+  else if(f==='smooth'){L.smooth=+v}
+  else if(f==='auto'){L.lo=L.hi=null}
+  else if(f==='inv')L.inv=!L.inv;
+  else if(f==='mode'){L.mode=v;if(v==='rhythm'&&L.out===1)L.out=10;if(v!=='rhythm'&&L.out===10)L.out=1}
+  else if(f==='mSteps'||f==='rSteps'||f==='wFollow'||f==='mSnd'||f==='rSnd'){L[f]=+v;if(f==='rSteps'){L.rHi=Math.min(L.rHi,L.rSteps);L.rLo=Math.min(L.rLo,L.rHi);L.rRot=mod(L.rRot,L.rSteps)}}
+  else if(f==='wCyc')L.wCyc=+v;
+  else if(f==='mRep'||f==='cTo')L[f]=v;
+  else if(f==='mute')L.mute=!L.mute;
+  else if(f==='out'){L.out=+v;if(L.out>0)midiInit().then(()=>buildInsp())}
+  else return;
+  if((f==='mSnd'||f==='rSnd')&&L.out===0){if(!ctx)initAudio();ctx.resume();const S=SOUNDS[L[f]];playSound(S,S.drum?60:degMidi(L.mLo,S.oct),ctx.currentTime+.01,.4,laneNodes(L).g)}
+  save();buildInsp();
+}
+// steppers: press and hold repeats
+let hold=null;
+function holdStart(ev){
+  const b=ev.target.closest('button[data-s]');if(!b)return;ev.preventDefault();const L=selLane();if(!L)return;
+  const f=b.dataset.s,d=+b.dataset.d,el=$('insp').querySelector(`[data-val="${f}"]`);
+  const go=()=>{stepField(L,f,d);if(el)el.textContent=fieldText(L,f);if(f==='lo'||f==='hi'){const o=$('insp').querySelector(`[data-f="auto"]`);if(o)o.classList.remove('on')}};
+  go();holdEnd();hold={t:setTimeout(()=>{hold.i=setInterval(go,60)},380),i:0};
+  if((f==='mLo'||f==='mHi'||f==='wNote')&&L.out===0&&L.mode==='melody'){if(!ctx)initAudio();ctx.resume();const S=SOUNDS[L.mSnd];playSound(S,degMidi(f==='mLo'?L.mLo:L.mHi,S.oct),ctx.currentTime+.01,.4,laneNodes(L).g)}
+}
+function holdEnd(){if(hold){clearTimeout(hold.t);clearInterval(hold.i);hold=null;save();const L=selLane();if(L)buildInsp(true)}}
+
+/* ========================================================================================= lanes */
+const STRIPS=new Map();
+function buildLanes(){
+  const box=$('lanes');box.innerHTML='';STRIPS.clear();
+  for(const L of state.lanes){const d=document.createElement('div');d.className='strip';const c=document.createElement('canvas');d.appendChild(c);box.appendChild(d);
+    const S={L,d,c,g:c.getContext('2d'),w:0,h:0,dpr:1,ov:null,ovKey:''};STRIPS.set(L.id,S);bindStrip(S)}
+  sizeStrips();updateHeader();
+}
+function sizeStrips(){for(const S of STRIPS.values()){const r=S.d.getBoundingClientRect(),dpr=Math.min(2,window.devicePixelRatio||1);
+  if(Math.round(r.width*dpr)!==S.c.width||Math.round(r.height*dpr)!==S.c.height){S.c.width=Math.round(r.width*dpr);S.c.height=Math.round(r.height*dpr)}S.w=r.width;S.h=r.height;S.dpr=dpr}}
+function addLane(){if(state.lanes.length>=4)return;const used=new Set(state.lanes.map(L=>L.var));const v=(VARS.find(x=>!used.has(x.key))||VARS[0]).key;
+  const L=newLane({var:v,mode:'melody',mSnd:state.lanes.length%5,mSteps:4});state.lanes.push(L);state.sel=L.id;save();buildLanes();buildInsp()}
+function removeLane(id){if(state.lanes.length<2)return;const L=laneBy(id);if(!L)return;dropLaneNodes(L);state.lanes=state.lanes.filter(x=>x!==L);PROC.delete(id);
+  if(state.sel===id)state.sel=state.lanes[0].id;for(const R of state.lanes){const N=NODES.get(R.id);if(N&&N.p)N.p.pan.value=[-.35,.35,-.15,.15][state.lanes.indexOf(R)%4]}save();buildLanes();buildInsp()}
+
+// geometry of a strip
+const HEAD=20,OVH=18,SCOPE=150;
+function geo(S){const narrow=S.w<560,sc=narrow?Math.min(96,S.w*.24):SCOPE;return{x0:0,x1:S.w-sc-1,sx:S.w-sc,sw:sc,y0:HEAD,y1:S.h-OVH-4,oy:S.h-OVH,oh:OVH}}
+function detailWin(){const W=Math.min(spanLenMs(),16*barMs());return W}
+function vScale(L,P){let a=Math.min(P.vlo,loOf(L,P)),b=Math.max(P.vhi,hiOf(L,P));const pad=(b-a)*.1||1;return[a-pad,b+pad]}
+function bindStrip(S){
+  const c=S.c;let drag=null;
+  const pt=e=>{const r=c.getBoundingClientRect();return[e.clientX-r.left,e.clientY-r.top]};
+  c.addEventListener('pointerdown',e=>{
+    const L=S.L;if(state.sel!==L.id){state.sel=L.id;buildInsp();save()}
+    if(!D)return;const [x,y]=pt(e),G=geo(S),P=proc(L);c.setPointerCapture(e.pointerId);
+    if(y>=G.oy-2||x>G.x1){ if(y>=G.oy-2){drag={k:'scrub'};scrubTo(x,G)}else drag=null;return}
+    if(P){const [a,b]=vScale(L,P),yv=v=>G.y1-(v-a)/(b-a)*(G.y1-G.y0),tol=e.pointerType==='touch'?14:7;
+      const dh=Math.abs(y-yv(hiOf(L,P))),dl=Math.abs(y-yv(loOf(L,P)));
+      if(Math.min(dh,dl)<tol){drag={k:dh<=dl?'hi':'lo',a,b,G};return}}
+    drag={k:'tape',x,t:dataTimeNow(),G};
+  });
+  c.addEventListener('pointermove',e=>{
+    const [x,y]=pt(e),G=geo(S),L=S.L;
+    if(!drag){const P=proc(L);let cur='';if(P&&y<G.oy-2&&x<G.x1){const [a,b]=vScale(L,P),yv=v=>G.y1-(v-a)/(b-a)*(G.y1-G.y0);if(Math.min(Math.abs(y-yv(hiOf(L,P))),Math.abs(y-yv(loOf(L,P))))<7)cur='ns-resize';else cur='grab'}else if(y>=G.oy-2)cur='ew-resize';c.style.cursor=cur;return}
+    if(drag.k==='scrub')scrubTo(x,G);
+    else if(drag.k==='tape'){const W=detailWin();setDataTime(drag.t-(x-drag.x)/(G.x1-G.x0)*W);updateDate()}
+    else{const P=proc(L);if(!P)return;const {a,b}=drag,v=a+(G.y1-y)/(G.y1-G.y0)*(b-a),s=rangeStep(P),r=Math.round(v/s)*s;
+      if(L.lo==null)L.lo=P.lo;if(L.hi==null)L.hi=P.hi;
+      if(drag.k==='hi')L.hi=Math.max(r,L.lo+s);else L.lo=Math.min(r,L.hi-s);buildInsp(true);const o=$('insp').querySelector('[data-f="auto"]');if(o)o.classList.remove('on')}
+  });
+  const up=()=>{if(drag){drag=null;save()}};c.addEventListener('pointerup',up);c.addEventListener('pointercancel',up);
+  c.addEventListener('dblclick',e=>{const [x,y]=pt(e),G=geo(S);if(y<G.oy-2&&x<G.x1){S.L.lo=S.L.hi=null;save();buildInsp()}});
+}
+function scrubTo(x,G){setDataTime(spanT0()+clamp(x/(G.x1),0,.9999)*spanLenMs());updateDate()}
+
+/* ========================================================================================= drawing */
+const FONT='12px -apple-system, "SF Pro Text", system-ui, sans-serif',FONT_S='11px -apple-system, "SF Pro Text", system-ui, sans-serif';
+function overview(S,P,w){ // per-pixel min/max of the normalised series over the whole span
+  const key=P.key+'|'+Math.round(w)+'|'+S.L.lo+'|'+S.L.hi+'|'+S.L.inv;if(S.ovKey===key)return S.ov;
+  const n=P.n,mn=new Float32Array(w),mx=new Float32Array(w);
+  for(let px=0;px<w;px++){const a=Math.floor(px/w*n),b=Math.max(a+1,Math.floor((px+1)/w*n));let lo=1,hi=0;for(let i=a;i<b;i++){const v=normY(S.L,P,P.y[i]);if(v<lo)lo=v;if(v>hi)hi=v}mn[px]=lo;mx[px]=hi}
+  S.ov={mn,mx};S.ovKey=key;return S.ov}
+function drawStrip(S,now){
+  const {g,w,h,dpr,L}=S;if(!w)return;g.setTransform(dpr,0,0,dpr,0,0);g.clearRect(0,0,w,h);
+  const G=geo(S),col=colOf(L),sel=state.sel===L.id,P=proc(L),V=varBy(L.var);
+  g.font=FONT;g.textBaseline='middle';
+  // head
+  g.fillStyle=col;g.fillRect(8,6,8,8);
+  const tail=`${L.mode}${L.mode==='cc'?' '+(L.cTo==='midi'?'cc'+L.cNum:L.cTo):''}${L.out>0&&L.mode!=='wave'?' · midi '+L.out:''}${L.mute?' · muted':''}`,room=G.x1-22-96;
+  let head=`${letterOf(L)} · ${V.name} · ${L.read}${L.smooth?' ~'+(SMOOTHS.find(s=>s[0]===L.smooth)||['',''])[1]:''}  →  ${tail}`;
+  if(g.measureText(head).width>room)head=`${letterOf(L)} · ${V.name} → ${tail}`;
+  if(g.measureText(head).width>room)head=`${letterOf(L)} · ${V.name}`;
+  g.fillStyle=sel?'#ddd5c4':'#8c8577';g.fillText(head,22,11);
+  if(sel){g.fillStyle=col;g.fillRect(0,0,2,h)}
+  if(!P){g.fillStyle='rgba(221,213,196,.13)';g.setLineDash([3,4]);g.strokeStyle='rgba(221,213,196,.13)';g.beginPath();g.moveTo(G.x0,(G.y0+G.y1)/2);g.lineTo(G.x1,(G.y0+G.y1)/2);g.stroke();g.setLineDash([]);return}
+  const t=dataTimeNow(),W=detailWin(),tA=t-W*.7,xw=G.x1-G.x0,[a,b]=vScale(L,P),Y=v=>G.y1-(v-a)/(b-a)*(G.y1-G.y0);
+  const lo=loOf(L,P),hi=hiOf(L,P),yl=Y(lo),yh=Y(hi);
+  // clamped zones
+  g.fillStyle='rgba(0,0,0,.2)';g.fillRect(G.x0,G.y0,xw,Math.max(0,yh-G.y0));g.fillRect(G.x0,yl,xw,Math.max(0,G.y1-yl));
+  // time grid: bar lines
+  const bm=barMs(),firstBar=Math.ceil((tA-dT0)/bm);g.strokeStyle='rgba(221,213,196,.08)';g.lineWidth=1;g.beginPath();
+  for(let k=firstBar;;k++){const tb=dT0+k*bm;if(tb>tA+W)break;const x=G.x0+(tb-tA)/W*xw;g.moveTo(Math.round(x)+.5,G.y0);g.lineTo(Math.round(x)+.5,G.y1)}g.stroke();
+  // the signal
+  const xp=G.x0+xw*.7;
+  for(const part of [0,1]){g.beginPath();let first=true;
+    const xa=part?xp:G.x0,xb=part?G.x1:xp;
+    for(let x=xa;x<=xb;x+=1){const f=fAtTime(tA+(x-G.x0)/xw*W),yv=Y(yAt(P,f));if(first){g.moveTo(x,yv);first=false}else g.lineTo(x,yv)}
+    g.strokeStyle=part?hexA(col,.35):col;g.lineWidth=part?1:1.6;g.stroke()}
+  // min / max lines
+  g.setLineDash([4,3]);g.lineWidth=1;g.strokeStyle=hexA(col,.8);
+  g.beginPath();g.moveTo(G.x0,Math.round(yh)+.5);g.lineTo(G.x1,Math.round(yh)+.5);g.moveTo(G.x0,Math.round(yl)+.5);g.lineTo(G.x1,Math.round(yl)+.5);g.stroke();g.setLineDash([]);
+  g.font=FONT_S;g.fillStyle=hexA(col,.9);g.textAlign='left';
+  g.fillText((L.inv?'min ':'max ')+fmtY(L,hi)+(L.hi==null?'':' ·'),8,clamp(yh-8,G.y0+5,G.y1-5));
+  g.fillText((L.inv?'max ':'min ')+fmtY(L,lo)+(L.lo==null?'':' ·'),8,clamp(yl+9,G.y0+5,G.y1-5));
+  // wave window
+  if(L.mode==='wave'){const Wc=Math.max(4*D.step,Math.min(spanLenMs(),L.wCyc*H)),x0=xp-Wc/W*xw;g.fillStyle=hexA(col,.07);g.fillRect(Math.max(G.x0,x0),G.y0,xp-Math.max(G.x0,x0),G.y1-G.y0)}
+  // playhead
+  const yv=yAt(P,fAtTime(t)),v=normY(L,P,yv);
+  g.strokeStyle='#ddd5c4';g.lineWidth=1;g.beginPath();g.moveTo(Math.round(xp)+.5,G.y0);g.lineTo(Math.round(xp)+.5,G.y1);g.stroke();
+  g.fillStyle=col;g.beginPath();g.arc(xp,Y(clamp(yv,a,b)),4,0,TAU);g.fill();
+  g.font=FONT;g.fillStyle='#ddd5c4';g.textAlign='right';g.fillText(fmtY(L,yv),G.x1-6,11);g.textAlign='left';
+  // overview of the whole span
+  const ov=overview(S,P,Math.max(1,Math.floor(G.x1)));g.fillStyle=hexA(col,.45);
+  for(let px=0;px<ov.mn.length;px++){const y0=G.oy+G.oh-1-ov.mx[px]*(G.oh-3),y1=G.oy+G.oh-1-ov.mn[px]*(G.oh-3);g.fillRect(px,y0,1,Math.max(1,y1-y0))}
+  const fx=(t-spanT0())/spanLenMs()*G.x1,wx=W/spanLenMs()*G.x1;g.strokeStyle='#8c8577';g.strokeRect(Math.round(fx-wx*.7)+.5,G.oy+.5,Math.max(2,Math.round(wx)),G.oh-1);
+  g.fillStyle='#ddd5c4';g.fillRect(Math.round(fx),G.oy-1,1,G.oh+1);
+  g.fillStyle='rgba(221,213,196,.13)';g.fillRect(0,G.oy-3,G.x1,1);
+  // scope
+  drawScope(S,G,col,v,now);
+}
+function drawScope(S,G,col,v,now){
+  const {g,L}=S,x=G.sx+8,w=G.sw-16,y0=G.y0,y1=G.oy+G.oh-1,hh=y1-y0;
+  g.fillStyle='rgba(221,213,196,.13)';g.fillRect(G.sx,0,1,S.h);
+  g.font=FONT_S;g.fillStyle='#8c8577';g.textAlign='left';
+  if(L.mode==='melody'){
+    const span=L.mHi-L.mLo||1,hist=(L._hist||[]).filter(e=>e.t<=now),per=4/L.mSteps*60/state.bpm,win=Math.max(per*12,2);
+    for(let d=L.mLo;d<=L.mHi;d++){const yy=y1-(d-L.mLo+.5)/(span+1)*hh;g.fillStyle='rgba(221,213,196,.06)';g.fillRect(x,Math.round(yy),w,1)}
+    for(const e of hist){const age=now-e.t;if(age>win)continue;const xx=x+w-age/win*w,yy=y1-(e.deg-L.mLo+.5)/(span+1)*hh,bw=Math.max(2,per/win*w-1);
+      g.fillStyle=hexA(col,age<.12?1:.55);g.fillRect(xx-bw,yy-2,bw,4)}
+    const last=hist[hist.length-1];g.fillStyle='#ddd5c4';g.textAlign='right';g.fillText(last?noteName(last.m):'',x+w,11);
+  }else if(L.mode==='rhythm'){
+    const n=L.rSteps,hits=rhythmHits(L,v),B=curBeats(),cur=mod(Math.floor(B*n/4),n),cw=w/n,ch=Math.min(26,hh*.5),yy=y0+(hh-ch)/2;
+    for(let i=0;i<n;i++){const on=euclid(mod(i+L.rRot,n),hits,n);g.strokeStyle=i===cur&&playing?'#ddd5c4':'rgba(221,213,196,.13)';g.strokeRect(Math.round(x+i*cw)+.5,Math.round(yy)+.5,Math.max(2,Math.round(cw)-2),ch);
+      if(on){g.fillStyle=i===cur&&playing?col:hexA(col,.55);g.fillRect(Math.round(x+i*cw)+2,Math.round(yy)+2,Math.max(1,Math.round(cw)-5),ch-3)}}
+    g.fillStyle='#ddd5c4';g.textAlign='right';g.fillText(`${hits} / ${n}`,x+w,11);
+  }else if(L.mode==='wave'){
+    const tab=L._tab||(()=>{const P=proc(L);return P&&D?waveTable(L,P,dataTimeNow()):null})();
+    if(tab){g.beginPath();for(let i=0;i<=w;i++){const j=Math.min(511,Math.floor(i/w*512)),yy=y0+hh/2-tab[j]*hh*.42;i?g.lineTo(x+i,yy):g.moveTo(x,yy)}g.strokeStyle=col;g.lineWidth=1.4;g.stroke()}
+    g.fillStyle='#ddd5c4';g.textAlign='right';g.fillText(noteName(degMidi(L.wNote,-1)+L.wFollow*v),x+w,11);
+  }else{
+    const out=L.cTo==='midi'?lerp(L.cLo,L.cHi,v):L.cTo==='tempo'?lerp(L.tLo,L.tHi,v):lerp(L.oLo,L.oHi,v);
+    const bh=Math.round(v*(hh-8));g.strokeStyle='rgba(221,213,196,.13)';g.strokeRect(x+.5,y0+.5,w-1,hh-1);g.fillStyle=hexA(col,.7);g.fillRect(x+2,y1-2-bh,w-4,bh);
+    g.fillStyle='#ddd5c4';g.textAlign='right';g.fillText(L.cTo==='midi'?String(Math.round(out)):L.cTo==='tempo'?Math.round(out)+' bpm':Math.round(200*Math.pow(90,out/100))+' Hz',x+w,11);
+  }
+  g.textAlign='left';
+}
+let lastDate=0,lastInsp=0;
+function frame(){
+  const now=ctx?ctx.currentTime:0;for(const S of STRIPS.values())drawStrip(S,now);
+  const ms=performance.now();
+  if(ms-lastDate>120){lastDate=ms;updateDate()}
+  if(ms-lastInsp>250&&!hold){lastInsp=ms;const L=selLane(),el=$('insp');if(L){const l=el.querySelector('.lat');if(l)l.innerHTML=latLine(L)}}
+  requestAnimationFrame(frame);
+}
+
+/* ========================================================================================= inside the plugin
+   The plugin plays it (its C++ engine, melt_plugins/isobar): this page is only its window. It draws
+   from the data the plugin plays from (sent here as {type:'data'}: the dataset, the day it was loaded
+   and the place's UTC offset then, kept in the project), follows the host's transport for the
+   playhead (tick), and sends its setup back as the packed state whenever it changes. Beat = the host's
+   position in the song, the song's start = the date state.t. ctx becomes a clock only; nothing is sent
+   to be played from here. */
+if(PLUGIN){
+  const toHost=o=>{try{window.__JUCE__.backend.emitEvent('isobar',o)}catch(e){}};
+  document.body.classList.add('plugin');
+  ctx={get currentTime(){return performance.now()/1000},outputLatency:0,baseLatency:0,resume(){}};
+  initAudio=()=>{};playSound=()=>{};laneNodes=()=>({g:null});
+  sendNote=()=>{};   // the engine plays the notes; stepEvent still keeps each lane's history for drawing
+  play=pause=restart=()=>{};
+  setDataTime=t=>{dB0=0;dT0=t-curBeats()/4*barMs();state.t=dT0;save()};   // the date at the song's start
+  let sent=null;const sendState=()=>{const t=packState();if(t!==sent){sent=t;toHost({type:'state',text:t})}};
+  // at once, not debounced: the host saves the plugin's copy, which must never lag an edit (sendState skips repeats)
+  save=()=>{if(!ready)return;clearTimeout(saveT);sendState()};
+  const pTick=()=>{
+    const now=ctx.currentTime;
+    if(playing){const end=now+LOOK,B0=beatsAt(schedT),B1=beatsAt(end);
+      for(const L of state.lanes){if(L.mode!=='melody'&&L.mode!=='rhythm')continue;const per=4/(L.mode==='melody'?L.mSteps:L.rSteps);
+        for(let k=Math.ceil(B0/per-1e-9);k*per<B1;k++)stepEvent(L,k,k*per,timeOfBeat(k*per))}
+      schedT=end}
+    // what the lanes read now, and the wave lanes' tables, for drawing
+    const t=dataTimeNow(),ms=performance.now();
+    state.lanes.forEach(L=>{const v=laneV(L,t);if(v==null)return;L._v=v;
+      if(L.mode==='wave'&&ms-(L._wt||0)>45){const P=proc(L);if(P){L._wt=ms;L._tab=waveTable(L,P,t)}}});
+  };
+  // the data the engine plays from: the page uses it instead of loading its own
+  let PD=null;const realToday=todayUTC,realTz=tzOffH;
+  todayUTC=()=>PD?PD.today:realToday();
+  tzOffH=()=>PD?PD.tzOff:realTz();
+  const keyNow=()=>pkey(state.place||DEFAULT_PLACE)+'|'+spanBy(state.span).res;
+  loadData=async()=>{if(PD&&PD.key===keyNow())useDs(PD.e,PD.e.sim);else{loading=true;useDs(null)}};
+  const takeData=o=>{
+    const vals={};VARS.forEach((v,k)=>{const b=Uint8Array.from(atob(o.vals[k]||''),c=>c.charCodeAt(0));vals[v.key]=new Float32Array(b.buffer,0,b.length>>2)});
+    PD={key:o.key,today:o.today,tzOff:o.tzOff,e:{res:o.res,step:o.step,t0:o.t0,n:o.n,vals,tz:o.tz||undefined,fetched:o.fetched,sim:!!o.sim}};
+    for(const k of PROC.keys())PROC.delete(k);
+    if(state.place&&o.tz&&!state.place.tz&&o.key===keyNow()){state.place.tz=o.tz;save()}
+    loading=false;loadData()};
+  const onTick=o=>{
+    const T=performance.now()/1000;
+    if(Math.abs(o.bpm-state.bpm)>1e-3){const B=beatsAt(T);state.bpm=o.bpm;beatAnchor=B;ctxAnchor=T;$('bpm').textContent=Math.round(o.bpm)}
+    if(!o.playing){if(playing){playing=false;updateHeader()}beatAnchor=o.ppq;pTick();return}
+    if(!playing){playing=true;beatAnchor=o.ppq;ctxAnchor=T;schedT=T;updateHeader()}
+    else{const err=o.ppq-beatsAt(T);
+      if(Math.abs(err)>.5){beatAnchor=o.ppq;ctxAnchor=T;schedT=T}   // a jump (loop, scrub)
+      else if(Math.abs(err)>.02){beatAnchor=o.ppq;ctxAnchor=T}}      // drift
+    pTick();
+  };
+  window.__JUCE__.backend.addEventListener('isobar',o=>{
+    if(o.type==='tick')onTick(o);
+    else if(o.type==='data')takeData(o);
+    else if(o.type==='state'){
+      if(!o.text){sendState();return}   // nothing saved yet: the host keeps this setup
+      let sn=null;try{sn=JSON.parse(o.text)}catch(e){}
+      if(sn&&restore(sn,true)){sent=o.text;buildLanes();buildInsp();updateHeader();loadData()}}
+  });
+}
+
+/* ========================================================================================= boot */
+async function guessPlace(){
+  try{const tz=Intl.DateTimeFormat().resolvedOptions().timeZone||'';const city=tz.split('/').pop().replace(/_/g,' ');
+    if(!city||tz.startsWith('Etc'))return null;
+    const c=CITIES.find(x=>x[0].toLowerCase()===city.toLowerCase());if(c)return{name:c[0],lat:c[1],lon:c[2],tz};
+    const j=await getJSON(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(city)}&count=1&language=en&format=json`);
+    const x=j.results&&j.results[0];return x?{name:x.name,lat:x.latitude,lon:x.longitude,tz:x.timezone||tz}:null}catch(e){return null}}
+async function boot(){
+  buildHeader();
+  let restored=await openHash();
+  if(!restored){try{restored=restore(JSON.parse(localStorage.getItem(LS)||'null'))}catch(e){}}
+  if(!state.place)state.place=await Promise.race([guessPlace(),new Promise(r=>setTimeout(()=>r(null),2500))])||DEFAULT_PLACE;
+  if(!restored)firstLanes();
+  if(state.midi&&navigator.requestMIDIAccess&&navigator.permissions){try{const p=await navigator.permissions.query({name:'midi'});if(p.state==='granted')midiInit()}catch(e){}}
+  ready=true;
+  $('insp').addEventListener('click',inspClick);$('insp').addEventListener('pointerdown',holdStart);
+  for(const ev of ['pointerup','pointercancel','pointerleave'])$('insp').addEventListener(ev,holdEnd);
+  window.addEventListener('pointerup',holdEnd);
+  buildLanes();buildInsp();updateHeader();
+  if(window.ResizeObserver)new ResizeObserver(()=>sizeStrips()).observe($('lanes'));else window.addEventListener('resize',sizeStrips);
+  requestAnimationFrame(frame);
+  save();loadData();
+  if(PLUGIN)window.__JUCE__.backend.emitEvent('isobar',{type:'ready'});
+}
+{let booted=false;const go=()=>{if(!booted){booted=true;boot()}};requestAnimationFrame(()=>setTimeout(go,0));setTimeout(go,120)}
+</script>
+</body>
+</html>

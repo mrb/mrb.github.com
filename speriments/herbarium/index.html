@@ -1,0 +1,1150 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#2b2926">
+<title>herbarium</title>
+<!--
+  herbarium — a leaf-shape polyrhythm explorer. Single file, vanilla JS + Web Audio, no build.
+
+  LEAVES
+  · "found" leaves: outlines from Wikimedia Commons files that are CC0 or public domain.
+    FOUND_SOURCES below holds, per file, its title, author, licence and page link, and its outline
+    pre-traced as `o` (720 points, 12-bit, delta-coded; see decodeOutline). The tracing (sampling
+    each path with SVGPathElement.getPointAtLength, keeping the sub-path with the largest area)
+    is done once, not at every load: import_leaves.py explains the steps; the raw path data is
+    kept in found_sources.json beside this file (not needed by the page).
+  · every other leaf is drawn here, parametrically (profile / polar / fan / compound builders
+    in SHAPES), and is shown in the gallery as an SVG path.
+
+  TIMING (audio-clock lookahead scheduler)
+  · The transport counts beats B(t) = B0 + (t - t0) * bpm / 60 on the AudioContext clock.
+  · Each ball's place on its outline is a pure function of B: phase = u0 + dir * B / loopBeats,
+    loopBeats = outline length / PX_PER_BEAT ("free") or 4 / n ("n per bar").
+    Changing a leaf's size, mode or direction rewrites u0 so the ball doesn't jump.
+  · Every 25 ms the scheduler walks the time from where it stopped to currentTime + 120 ms in
+    2 ms steps, computes every ball's position at each step, and looks for
+      - a ball's step segment crossing another leaf's outline (segment/segment test in that
+        leaf's local space, outline segments bucketed in a 12 x 12 grid), and
+      - two balls of different leaves coming into contact (distance < 2r, on the rising edge).
+    Hits are scheduled at the step's exact audio time (osc.start(t)), so timing doesn't depend
+    on frame rate or timer jitter; a 70 ms refractory per ball/leaf pair stops grazes from
+    stuttering. Flashes are queued with the same time and drawn once the audio clock
+    (less output latency) reaches them, so picture and sound line up.
+-->
+<link rel="stylesheet" href="../style.css">
+<script src="../lanes.js" defer></script>
+<style>
+html,body{height:100%}
+body.plugin #play,body.plugin #restart,body.plugin #tempo,body.plugin #out,body.plugin #out+.ls{display:none}
+body{display:grid;grid-template-columns:300px 1fr;grid-template-rows:auto 1fr;height:100vh;overflow:hidden;user-select:none;-webkit-user-select:none}
+body{height:100dvh}
+header{grid-column:1/3;display:flex;align-items:center;gap:14px;padding:12px 20px;background:var(--chassis);border-bottom:1px solid var(--well);overflow-x:auto;overflow-y:hidden;scrollbar-width:none}
+header::-webkit-scrollbar{display:none}
+header>*{flex:none}
+.brand{font-size:17px;margin-right:6px}
+button{white-space:nowrap;font-size:12px;background:rgba(221,213,196,.04);border:1px solid var(--hairline-strong);padding:3px 10px;cursor:pointer;line-height:1.4;border-radius:var(--radius-md);color:var(--print)}
+button:hover{background:var(--panel)}
+button.on,button.on:hover{background:var(--focus);border-color:var(--focus);color:var(--on-focus)}
+button:disabled{opacity:.3;pointer-events:none}
+.play{min-width:46px}
+.grp{display:flex;gap:4px;align-items:center}
+.sep{width:1px;align-self:stretch;background:var(--hairline);margin:2px}
+.num{font-size:13px;font-variant-numeric:tabular-nums}
+.k{font-size:11px;color:var(--print-dim)}
+.sp{flex:1}
+input[type=range]{-webkit-appearance:none;appearance:none;width:110px;height:18px;background:transparent;margin:0}
+input[type=range]::-webkit-slider-runnable-track{height:3px;background:var(--well);border-radius:2px}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:8px;height:16px;margin-top:-6.5px;background:var(--print);border:0;border-radius:2px}
+input[type=range]::-moz-range-track{height:3px;background:var(--well);border-radius:2px}
+input[type=range]::-moz-range-thumb{width:8px;height:16px;border-radius:2px;background:var(--print);border:0}
+#sheets button{min-width:30px;padding:3px 6px;position:relative}
+#sheets button .x{display:none;position:absolute;top:-9px;right:-9px;width:16px;height:16px;line-height:13px;font-size:12px;text-align:center;background:var(--raised);color:var(--print);border:1px solid var(--hairline-strong);border-radius:8px}
+#sheets button:hover .x{display:block}
+aside{background:var(--well);border-right:1px solid var(--hairline);display:flex;flex-direction:column;min-height:0}
+#tabs{display:flex;border-bottom:1px solid var(--hairline)}
+#tabs button{flex:1 1 auto;border:0;border-radius:0;background:none;color:var(--print-dim);padding:8px 3px 7px;font-size:12px;min-width:0}
+#tabs button.on{background:none;color:var(--print)}
+#tabs button:last-child{border-right:0}
+#cards{overflow:auto;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;padding:10px;align-content:start}
+.card{background:var(--recess);border:1px solid var(--hairline);border-radius:var(--radius-md);padding:14px 3px 4px;cursor:pointer;position:relative}
+.card:hover{border-color:var(--hairline-strong);background:var(--window)}
+.card:active{background:var(--focus-tint)}
+.card svg{width:100%;aspect-ratio:1;display:block}
+.card .nm{font-size:11px;color:var(--print-2);line-height:1.3;text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:0 2px}
+.card .no{position:absolute;top:2px;left:4px;font-size:10px;color:var(--soft)}
+.card .cc{position:absolute;top:2px;right:4px;font-size:10px;color:var(--soft)}
+.card .use{position:absolute;bottom:20px;right:4px;font-size:10px;color:var(--print);background:var(--focus-tint);border-radius:3px;padding:0 3px}
+main{position:relative;min-width:0;min-height:0}
+canvas{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none}
+#label{position:absolute;left:18px;bottom:18px;width:480px;background:var(--chassis);border:1px solid var(--hairline-strong);border-radius:6px;box-shadow:var(--shadow-popover);padding:9px 14px 12px}
+#label[hidden]{display:none}
+#label .done{display:none}
+#label .hd,#tut-card .hd{display:flex;justify-content:space-between;align-items:baseline;border-bottom:1px solid var(--hairline);padding-bottom:4px;margin-bottom:6px}
+#label .tt{font-size:17px;line-height:1.3;margin:2px 0 0}
+#label .lat{font-style:italic;font-size:13px;color:var(--soft);margin-bottom:6px;min-height:16px}
+.row{display:flex;align-items:center;gap:5px;margin:6px 0}
+.row>.k{width:52px;flex:none}
+.chips{display:flex;flex-wrap:wrap;gap:3px}
+.chips button{padding:2px 6px;font-size:12px;min-width:24px}
+.vc{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:5px;vertical-align:0}
+button.on .vc{box-shadow:0 0 0 1px var(--on-focus)}
+.row.end{justify-content:flex-end;margin-top:10px}
+.row.end .chips button{font-size:15px;line-height:1.1;padding:2px 7px}
+.row .nt{min-width:36px;text-align:center}
+.row .per{margin-left:auto;font-size:12px;color:var(--soft)}
+#sources{position:fixed;inset:0;background:rgba(20,19,17,.78);display:flex;align-items:center;justify-content:center;z-index:5}
+#sources[hidden]{display:none}
+@media (max-width:760px){
+  body{grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr) auto}
+  header,aside,main{min-width:0}
+  header{grid-column:1;gap:8px;padding:8px 10px;padding-top:max(8px,env(safe-area-inset-top))}
+  .brand{font-size:17px;margin-right:0}
+  .sep{display:none}
+  .play{min-width:52px;height:38px}
+  #restart{height:38px;min-width:40px}
+  header button{padding:7px 9px}
+  input[type=range]{width:96px;height:32px}
+  input[type=range]::-webkit-slider-thumb{width:14px;height:26px;margin-top:-13px}
+  main{grid-row:2}
+  aside{grid-row:3;height:150px;border-right:0;border-top:1px solid var(--hairline);padding-bottom:env(safe-area-inset-bottom)}
+  #tabs{overflow-x:auto;scrollbar-width:none}#tabs::-webkit-scrollbar{display:none}
+  #tabs button{flex:1 0 auto;padding:9px 10px 8px}
+  #cards{display:grid;grid-auto-flow:column;grid-auto-columns:82px;grid-template-columns:none;grid-template-rows:1fr;overflow-x:auto;overflow-y:hidden;padding:7px 8px;gap:6px;flex:1}
+  #label{grid-row:3;position:static;width:auto;border:0;border-radius:0;box-shadow:none;border-top:1px solid var(--hairline);padding:6px 10px max(9px,env(safe-area-inset-bottom))}
+  body.sel aside{display:none}
+  #label .done{display:inline-block}
+  #label .tt{font-size:15px;display:inline}#label .lat{display:inline;margin-left:8px}
+  #label .hd{margin-bottom:2px}
+  .row{margin:4px 0}
+  .chips button{min-width:28px;min-height:30px;padding:3px 5px}
+  .row.end{margin-top:6px}.row.end button{padding:7px 12px}.row.end .chips button{padding:3px 8px;font-size:16px}
+  #tut-card{width:calc(100vw - 16px)!important;max-width:360px}
+  #sources .pane{padding:10px 12px}
+}
+#tut-spot{position:fixed;z-index:8;pointer-events:none;border:1px solid var(--print);border-radius:6px;box-shadow:0 0 0 9999px rgba(20,19,17,.72);transition:left .2s,top .2s,width .2s,height .2s}
+#tut-spot.none{border:0;box-shadow:0 0 0 9999px rgba(20,19,17,.8)}
+#tut-spot[hidden],#tut-card[hidden]{display:none}
+#tut-card{position:fixed;z-index:9;width:330px;background:var(--chassis);border:1px solid var(--hairline-strong);border-radius:6px;box-shadow:var(--shadow-popover);padding:9px 14px 12px;transition:left .2s,top .2s}
+#tut-card .tt{font-size:17px;line-height:1.3;margin:3px 0 6px}
+#tut-card p{margin:0 0 4px;font-size:13.5px;line-height:1.6}
+#tut-card em{font-style:normal;color:var(--print)}
+#tut-card p{color:var(--print-2)}
+#tut-card .row.end{margin-top:10px;justify-content:flex-start}
+#sources .pane{width:min(760px,92vw);max-height:80vh;overflow:auto;background:var(--window);border:1px solid var(--hairline-strong);border-radius:6px;box-shadow:var(--shadow-popover);padding:14px 18px 16px}
+#sources h2{font-size:17px;margin:0 0 6px;display:flex;justify-content:space-between;align-items:center}
+#sources p{margin:6px 0 10px;font-size:13px;color:var(--soft)}
+#sources table{border-collapse:collapse;width:100%;font-size:13px}
+#sources td{border-top:1px solid var(--hairline);padding:5px 6px;vertical-align:top}
+#sources td.l{font-size:11px;color:var(--soft);white-space:nowrap}
+#sources a{color:var(--ink)}
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">herbarium</div>
+  <div class="grp">
+    <button class="play" id="play" title="play / pause">&#9654;</button>
+    <button id="restart" title="all pulses back to the stem">&#8634;</button>
+  </div>
+  <div class="sep"></div>
+  <div class="grp"><span class="k">tempo</span><input type="range" id="tempo" min="40" max="200" step="1"><span class="num" id="bpm">96</span></div>
+  <div class="sep"></div>
+  <div class="grp" id="scales"></div>
+  <div class="sep"></div>
+  <div class="grp" id="hits"><span class="k">hits</span><button data-k="all" title="pulses crossing outlines and pulses meeting">all</button><button data-k="meet" title="only when two pulses meet">meetings</button></div>
+  <div class="sep"></div>
+  <button id="scatter" title="a new arrangement">scatter</button>
+  <div class="sep"></div>
+  <select id="out" aria-label="output" title="this page's sound, or your own instruments over MIDI (one channel per voice)"></select>
+  <select id="kit" aria-label="drum kit" title="a drum machine: leaves given one of its drums play it (MIDI channel 10)"></select>
+  <div class="sp"></div>
+  <div class="grp"><button id="clear">clear</button><button id="save" title="keep this sheet">keep</button><div class="grp" id="sheets"></div></div>
+  <div class="sep"></div>
+  <button id="guide">guide</button><button id="srcbtn">sources</button>
+</header>
+<aside>
+  <nav id="tabs"></nav>
+  <div id="cards"></div>
+</aside>
+<main id="stage">
+  <canvas id="cv"></canvas>
+  <section id="label" hidden></section>
+</main>
+<div id="sources" hidden><div class="pane" id="srcpane"></div></div>
+<svg id="sampler" width="0" height="0" style="position:absolute;left:-9999px;top:0" aria-hidden="true"></svg>
+
+<script>
+'use strict';
+/* =========================================================================================
+   Found leaf outlines: Wikimedia Commons, CC0 / public domain only. Generated by
+   import_leaves.py (title, author, licence, page, outline pre-traced as `o`).
+   ========================================================================================= */
+const FOUND_SOURCES=/*FOUND_SOURCES*/[{"key":"aldus-leaf-unicode2766","title":"Aldus leaf unicode2766","author":"Alcibiades","licence":"Public domain","page":"https://commons.wikimedia.org/wiki/File%3AAldus_leaf_unicode2766.svg","o":"PEHZrksksksksksjpamVlVmVmVmVnVmVnVmWnVnWnVnWnWoWnWoWoWoXoWoXpXpXpXpYpXpYqYqZqYqZrarZrararbrbsbrbscscscsdsdtesdsetfsftfsftfsgtgsgthshshthsitisisjsisksjskskskrlslrlrmrmrnrmqnrnqnpoqoqopppoppopppoqopoqnqnqormqnrmrmrlrlslrlskrksksjsjsjtisjsisithshthshtgsgtgsgtfsftfsftesesftdsesdtdsdsdscscsdsbrcsbrbsarbsarbrarZraqZraqZrYqZqYqYqZqYpYqXpYpXpYpXpXpWoXpXoXoWoWoXoWoWoWnWnVnWnWnVnWnVnVmWnVmVmVmVmVmVmVlVmUmVlVlVmUlVlUlVlUlVkUlVlUlVlUmVlVmVlVmUlVmVmVmWmVnVmVnWnWnVnWnWnWoWoXoWoXpYpXpYpYqYqZqararbrbscsdsesftgshthsitisjskslrmsmrmqoqoqpopppoqoqnrnrmrlslrksktjsisitishtgsgtgsesftesesdscscscrbrarararZqZqZqYpXpYpXoWoXnVnWnWmVmVlUlVlUjUkUiUjUiThUhThUiUhTiUkUkUlVnVoXpXrZrarbsdsdtesftgsgthsisjsjskrmrmqnqnqoppoqnqnrmrkrksjsithsgtfsesetdscscrasbrarYqZqYqYqYpXpXpXoXoWoWoWoWnWnVnWnVmVmWnVmVmUlVlVmUlVlUkVlUkUkUkUjUkUjUjUjTjUiUjUiTiUiUiTiUhThUhThUhThUgTgUhTgUgTgUgTfUgTfUfTgUfTfUfUeTfUeTfUeUeTeUeUeTdUeUdUdUdTdUdUdUcUdUcUdUcVcUcUcUcUbVcUbVbUbUcVbVbUaVbVbUaVaVbVaVaVaVaVaVaWZVZVaWZVaWZWZVYWZWZWYWZWYWYWZXYWYXYWYXXXYWXXYXXXXXYYXXXXXYWYXXXYWYXYWYWYWZXYWZWYWZVZWZWZVZWZVaWZVZWaVaVaVaVaVaVaVbVbUaVbVbUbVbUbVbUbVcUcUbUcVcUcUcUdUcUcUdUdUdUcUeUdTdUeUdUeTeUeUdUeTfUeTfUeUfTfUfTgUfTgUfTgUfTgUgThUgTgUhTgUhThUhThUhTiUiUhTiUiUjTiUjUiUjTjUkUjUkUkUjUlVkUlUkVmUlVlVmUlVmVmVmVnWnVnWnWnVoXoWnWoWoXpXpXoXpXqYpXqYpYqZqZrYqarZrarararbsbrcsbscscsdsdsdsdtesfsetfsftfsgtgsgthshthshtisisisjsjtkrkskskrlrmsmqmrmqnrnqopoqopppoppopoqoqnqoqmrmqmrmslrlrlsksjsksjsisitishthshshtgsgtfsftfset"},{"key":"crenate-psf","title":"Crenate (PSF)","author":"Pearson Scott Foresman","licence":"Public domain","page":"https://commons.wikimedia.org/wiki/File%3ACrenate_%28PSF%29.svg","o":"PUYCfXiWiXiXiWiXiWiXhWiXiWiXhWiXhWhXhWgXhWgWgXgWhXgWgWgXgWgXgWgWfXgWgWgXfWfXfWdYcnfqdpcobpaobnaoanaocpcpdpdpdpcpcpcobpboananXlYlXkYlYkXkXkXiWjXhWiXiXjYlYmZmYnYlYlYkXkWiXiWiXhXiWjXjXkYkXkYlXkXjXiWiXiWhXiWiXiWgXfWeXdXeWeXfWhXhWhXhWgWhXfXcXdXdYaYaYbYcXdWdXeXeXcXcXcXcYcXcXdXdXbYcYbYaYbYaXcXdZaZZbYcXdXaZYaYcXcXbYbZaYaZZaZaYcYcXdXeWdXfXeWgXgWiWhXhWdYaYbYaYZabYcXeXdXdWeXdXfWgXgWiXiWjXjXjXjXjXlXmZjXeWeXdXeXdWeXfWfXhWgXhWhWhXiWjXiXkXkXkYkXhWgXeWfXeWfXgWgXiWjXkXlYmYmZlYgWfXeWeXdXeXhWhXiWjXiWjXjXjXmZnZnaoaoaobnahXgWgXgWgWhXiWjXjXkYmYmYnaobpbpcobjXhXiXjWkYlXlYmZmZnZnZnaoaobobpbpcpdpdpeqepfqekYhXhWkXlYmZmYmZnZnaoaoboaocpcpcpfqepfqhpjpkoloenanZoaoboaobpcocqdpgqgphqhphqhqgphqhpdlYmZoapcpdpeqfpfqgqhphqhpipjpjpkpkolpgoapcocpcqdpepeqepeqfpfqfpgqhpiqipjolomnmnmqfpdpcpdpdpdpdqepeqgpgqhpiqipjpjpjpkpkokplololomolofpcpdpdpeqfqfpgqfphqhpipjpkpkpkolommnnmqhqgphqhphqipipkpkokolomomnnmnnnnmolpiqhqgpgqgpgqhqhpipjpkpkololomnmommnmolojphqhpgqgpkpnmnnnnnmnnnnmnnnmnlokpkpipipmonnnmnnnmnnmolomolololojpgqgpfqgpfqololonmnmnlolpkokpkpiphqgpgqgqgpipmonmnnmnmololpkokpjpjpiqhphqgqhpgqgpgqfqfpeqepdpcpdpdpgqlolokphpgqgpfqfqfpeqcocpcpboboboaoboaoancpcpepfqfpfqfpeqepdpbobpboZnZmZnZmZnYmZmYlYlXkXlYlaododpcpcpboaoZnZmZmYlYnZmYlXkXiWiXhWhXgWfXeWdYcYbXdYlanYlXlZmYlXjXjWjXhWhXgWfWgXeXcYbYbXcXcXeWgXiXkXjXjXkYkWiXhWgXhWgWfXfWeXeWfXeXdXcYbaZaYbXcYbXbZXbXeWeXfWgXeWeXdYcYaYaaZZZaZaYbYbYcXcYdWZaamepfqfqgpgqfqgpfqgpfqfqgpfqfpfqfpfqfqepfqfpeqfpeqepepdpeqepcpYlWhXiXjXjWiXhWf"},{"key":"leafc-ornament-green-left","title":"LeafC Ornament Green Left","author":"unknown: antique illustrations ornament","licence":"CC0","page":"https://commons.wikimedia.org/wiki/File%3ALeafC_Ornament_Green_Left.svg","o":"Rreq8g8g4asHvIvJxKyLzM1N1P3Q4R4T5U6W7Y7a8d8f7i8k7o6q4t3v2yz0y1w3t4r6p6veyKxKvJvJuHtIsHrGrHoFoFmFmFkFkEjEiFhEhEgEgEfEeFdEcEcFaFaFYFXGWGWGUHTHTIRIQJQJPKOLNMMMMNLOKPKPJQJRJQjEjFiEjEhFiEhEhEhEgFgEgEfEfEfEfFdEbpY7Y7Y6Y7W6W6W6V5U5U5T5T5S4S4R3JbHTHVGVGWGXFYFaFbEcFcEdEeEeFfEfEfEgEfEgFfEgEfEfEfFfEfEeEeFdEcFbEaFZGZFXHVGVITHSJRJRJQKPKOLOLOMNMNUL0N0N0M0N0N0M0N0N0M2g1x2y2x2x2x3w2w3w3w3v4v3v4v3v4u4u5t4t5t5r6r6q6p7o7m8k7i8f7Y3SyKtIlEcFXGTHRJPJPLOKNMNMMNLN4e8g7g8g8g8g8g8g7g8g8g8g8g8g7g8g8g8g2ZgFgEJaEgEgFgEgEgEgEgEgFgEgEgEgEgEgFgEgEgEgEgEgFgEgHh00z1x1x2w3v4s5m7d7S4JvFlEgEdFbFYGWHVHTISISIRJRJQJRKPJQJQKPKQKPJPKPKPLiMzMzM0MzN0MzMzM0MzM0MzM0MzMzM0MzM0Mziz1z1y0SyLzLyLzM0y0z0z1z1y1x2y3w2w3w4u4u5t5t5r6r6p7o7n4mEjFkElFmFmFnFoGpGpGqGrHsHtItIvJvJwKxLyM0O0O2Q2R4T5W5X7a7d8f8h7j8m7o7q6t4w3x2001y3w4u5s6p7o7m7k8j8h8g7g8f8e8e7e8c8c7c7a7Z7Y6W5U5T3R2P2O0NzNzLxKxKwJvIuItItHuIuIvJvIwKxJxLzL0N2P5T6W6Y8a7b8d7e8e8g8grsR3Q3R3Q3Q3Q3Q2P2P2P2O2O1O1N1N0N0M0N0LzMzLyLyLyKxKxJwJvIvIuIuHtHsHsGqGpFoFnFmFlEkEjFiEiEjFiEjEjEiFkEkFlFlFnFnFpHrHtJvKxMzO1R4V5Y7b7e8g8i8l7n7p6s6u4w2z10y3x4u5s6p7n7l8i8g8e7b7Z6X6V4T4Q1P0MxKwJtIrGnFmFiEhFgEeEcFEgFhZ0h8h8f8d7a7X7T4Q3MzKxIuHsGqFnElFiEfEcFaGWHTJRLOPLSHYGbEfEiFjEmFqGtHxKzN3P4S5V6X8Z7b7a7c8b7c8c8c7d8c7c8d7c8c8c7b7cu3s6r5r6p6o7n7m7l7k8j7n36X6W6V5U4T5T4R3R3R2P3Q1O2P1O1N0N0N0MzMzMzLzMyLyKyLxKxKwKwJwJwJvIuJuIuH0V7m7n6p6r6r4t4v3w2x1y0zy1y2w3u3t5r5q6o7n7l7j8h8f8e7c8b7Z7X7V5U5SvRJQJPLMMLOJQISGVGYEaFdEfEhFjElFnFoGpHrHtIuJwKxKyMyM0O1O1P2Q3R4S4"},{"key":"leaf-simple-green-l","title":"Leaf Simple Green L","author":"unknown: simple wide-spread shape","licence":"CC0","page":"https://commons.wikimedia.org/wiki/File%3ALeaf_Simple_Green_L.svg","o":"f_JkSiSiSjSjSjTjSkSkTkSkTlSkTlTlSlTmTlTmTmTmUmTmTnUmTnUnTnUnUoUnUnUoUnUoUnUnToUnUnUoUnUnUoTnUnUoUnUnUnToUnUnUnUoTmUnTnUmTnTmUnTmTmUnTmTmTmTmTmTlTmTmTlTmTlTlTlSlTlTlSlTlTkSlTkSkTkSkSkTkSkSjSjSkTjSiSjSjSiSiSiSiSiSiShRhShShSgSgSgRgSgSfSfSfSfReSeSeSeTdSdSdScScTcScTbTbTbTaTbTZTaUZTaUYUZUZUYUYUYVXVYVXVXWWVWWWXWWVXVYVYUYUZUaTaTaTbTcSdTdSeSeSfRgSgShSiSiSiSjSkSjTlSkTlSmTlTmTmTsaudtcudududududuetdududueudueudueueueudueueueufueveufueufufueufufvfugufufugugvfuguguguhugvhuhuguiuhuhuivhuiuiujuiujtjujujuktjukultktlultlcjShSiRhShShSiShShSiShSiRhSiSiShSiSiSiSiSiSiSiSiSiSiSjSiSjSiSjSiSjSjSjSjTjSjSjSkSjTkSjSkTkSkSkTkSkTkSlTkSlTlTlTlSlUmatbtdudueufuhuiujulumsntorprqrqqrprosososnsntntmtltltluktkukujujuiuiuhuiuhugvhugufugufvfufueufueueudueudududtduduductcucuctcuctcubtcubtbtcubtbtbtatbubtatbtatbtatatasatatatatatasatZtasZtasZtatZsatZsZtZsasZtZsZtZsZsZsZtZsYsZsZtZsYsZsZsYsZsYsZsZsYsYsZsYqYVXVWWXVXVXUXVYVXUYUYVYUYUZUYUZUZTYUZUaTZUZTaTZUaTZTaUaTaTaTaTaTaTaTbTaTbTaTbTbSbTbTbScTbSbTcScTcScTcScScSdTdScSdSeSdSdSeSdSeSeSfSeSfSeSfRfSgSfSgSgSgRgShSgShShSiShRiSiSiSjTiSjSjSjSkTkSkSkTkSlTlTlTlTlTmTmTmTmUnTnUnTnUnUnUoUoVoUoUoVoVpVpVpVpVpVpWqeYjSkSkTlTmTmTnTnUnUnUoUoUoVpUpVpVpWqVqWqWqXrWrXrXrYsXrYsZtYsZsatZtatatbtatbuctbuctcuducudteudueueveueufueufugufufvguguguguhvguhuguhuhuiuhviuhuiuiuiuiujuiujtjujujujuktjukuktkukuktltkultluktltmtltltmtltmtmtmtmtmsmtntmsntnsmtnsnsnsotnsnsosnsososnrososososorosorososorpsororpsorpsorprosprprorprpsorprprprprorprprprprprprprprp"},{"key":"leaf-morphology-venation-hickey-1973-campylodromous","title":"Leaf morphology - venation Hickey 1973 - campylodromous","author":"RoRo","licence":"CC0","page":"https://commons.wikimedia.org/wiki/File%3ALeaf_morphology_-_venation_Hickey_1973_-_campylodromous.svg","o":"Smf_ofofofofofoeoeoeoeoeodoendododndodndncodncncocncncncncncnbmcnbncnbmbnbmcnbmbnbmanbmbmbmambmbmamambmajYjZjYjZjYiYjYiZjYiYiYiYiYiYhYiYhYiYhYhYiYhYhYhYhXgYhYhYgYhYgYgXhYgYgYgYgYgXgYgYgYgYfYgXfYgYfYgYfYgYfXfYfYfYfYfYfYfYfYfYfXfYfYeYfYfYeYfYeYfYeYfYeYeYfYeYeYfYeYeYeYeYeYeYeYeYeZeYeYeYeYeYeYdYeZeYeYdYeYdYeZeYdYeYdYeZdYeYdYdZeYdYdZdYdZdYcZdYdZcYdZcZdYcZcZdYcZcZcZcZcZcZbZcZcZbZcZcZbZcZbacZbZbZcabZbabZbZcabZbabZbabZbabZbabZbababZbaaabZbababZbabZaababZbababZbabZbababZbabZbZbaaaabaaabaabbaaaaaabaaabaaabaaabaaababZaababaaabZbabaaabZbaaabababZaababaaabaaaaabaaaabbZaababaaabZbababZbabZbababZbabZbabZbabZbabZbabZbacZbZbabZbabZcabZbmcncncncncocncncncncnbncncncncncncnbncncncncncnbncncncnbncncncnbncncncnbncncnbncmbncnbncncnbmbncnbnbmcnbmbnambmbmanbmbmambmambmbmanbmambmbmambnbmambmbmambnbmambmbmanbmbmbmanbmbmbmbnambmbnbmbmbnambmbnbmbnbmbnbmbnbmbnbmcnbmbnbmbncnbmbncnbncmbncncncnbndncocndncodndododneododndodoendoeodoendoeodoeoendoeoeoeoeoeodoeneoeoeoeofoeoeoeoeoeofoeoeofoeoeofoeofoeofoeofoeofofofoeofofofofpeofofofofofofogofpfofofogofogofofpgogofogogofpgogogogogogpgohogogohogohphohohohohohohoioioioioioiojojnjojnkoknknlmlnlmlmlnlmlmmnlmlmlmmnlmlmmmlmmmlmmmmmlmmmmlmmmlmmmlmmnlmlnlmknlnlnknknknknjoknjojnjojojoinioioioioioiohoiohohohpiohohogohohohohpgohohogohohogphofogoeofoeodneodncodndocncncncncncncncnbncnbmbncnbmbncnbmbnbmbncnbmbnbmbnbmcnbnbncncndoglmmmmmmmllmmnlmmmlmlmlnlmlnlmlnlnlmknlnknknknlnkojnknkojnjoknjoiojnjoioioioiohoiohohogphogog"}]/*END_FOUND_SOURCES*/;
+// display names / turning for the found files (key = slug of the Commons title)
+const FOUND_META={
+  // these 14 Hickey figures all draw the same blade outline (= Ovate): left out, older sheets show Ovate
+  ...Object.fromEntries(['acrodromous-imperfect-basal','acrodromous-perfect-basal','acrodromous-perfect-suprabasal','actinodromous-imperfect-marginal','actinodromous-imperfect-reticulate','camptodromous-brochidodromous','camptodromous-cladodromous','camptodromous-eucamptodromous','craspedodromous-semi-craspedodromous','craspedodromous-simple','flabellate','hyphodromous','palinactinodromous','parallelodromous'].map(h=>['leaf-morphology-venation-hickey-1973-'+h,{skip:true}])),
+  'leaf-morphology-venation-hickey-1973-campylodromous':{name:'Campylodrome',latin:'after Hickey 1973'},
+  'crenate-psf':{name:'Crenate',latin:'Pearson Scott Foresman'},
+  'feuille-figure-3':{skip:true}, // its paths are a stem study, no closed blade
+  'leaf-simple-green-l':{name:'Curl',latin:'simple wide-spread'},
+  'leafc-ornament-green-left':{name:'Ornament',latin:'antique ornament'},
+  'aldus-leaf-unicode2766':{name:'Aldus leaf',latin:'hedera, U+2766'},
+  'leaf-morphology-ocrea':{name:'Ocrea',latin:'sheathing stipule'},
+  'u-2618':{name:'Shamrock',latin:'U+2618'},
+  'leaf-morphology-leaf-margin-ru':{name:'Margins',latin:'leaf margin'},
+};
+
+/* ========================================================================================= utils */
+const TAU=Math.PI*2, NS='http://www.w3.org/2000/svg';
+const N_OUT=720;                // points per outline (uniform arc length)
+const SHEET_W=1200, SHEET_H=800;
+const PX_PER_BEAT=220;          // free mode: sheet units travelled per beat
+const BALL_R=7;
+// inside the plugin (JUCE web view): the host plays it, hits go out as MIDI (see "inside the plugin" below)
+const PLUGIN=!!(window.__JUCE__&&window.__JUCE__.backend);
+// the plugin schedules further ahead: opening its window can hold the page up ~50 ms
+const LOOK=PLUGIN?0.3:0.12, DT=0.002, TICK_MS=25, REFRACT=0.07;
+function mulberry(a){return function(){a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
+function hashStr(s){let h=2166136261;for(let i=0;i<s.length;i++){h^=s.charCodeAt(i);h=Math.imul(h,16777619)}return h>>>0}
+const clamp=(v,a,b)=>v<a?a:v>b?b:v;
+const frac=x=>x-Math.floor(x);
+const smooth=x=>x*x*(3-2*x);
+const angDiff=(a,b)=>{let d=a-b;while(d>Math.PI)d-=TAU;while(d<-Math.PI)d+=TAU;return d};
+function signedArea(p){let s=0;for(let i=0,n=p.length;i<n;i++){const a=p[i],b=p[(i+1)%n];s+=a[0]*b[1]-b[0]*a[1]}return s/2}
+
+/* ========================================================================================= outline builders */
+// beta-like bump, max 1 at s=a/(a+b)
+function bw(a,b){const m=a/(a+b),mx=Math.pow(m,a)*Math.pow(1-m,b);return s=>s<=0||s>=1?0:Math.pow(s,a)*Math.pow(1-s,b)/mx}
+// blade from a half-width profile w(s), s: 0 base .. 1 apex. Starts at the base, right side first.
+function profile(w,{n=500,bend=0,asym=0,wl=null}={}){
+  const p=[[0,.5]];
+  for(let i=0;i<=n;i++){const s=i/n;p.push([bend*s*s+w(s)*(1+asym),.5-s])}
+  for(let i=n-1;i>=0;i--){const s=i/n;p.push([bend*s*s-(wl?wl(s):w(s))*(1-asym),.5-s])}
+  return p;
+}
+// r(a), a = angle from "up" (-PI..PI); starts at the base (a = -PI)
+function polar(r,n=1600){const p=[];for(let i=0;i<n;i++){const a=-Math.PI+i/n*TAU,rr=Math.max(.01,r(a));p.push([rr*Math.sin(a),-rr*Math.cos(a)])}return p}
+function param(f,n=1600,t0=0){const p=[];for(let i=0;i<n;i++)p.push(f(t0+i/n*TAU));return p}
+// fan from a hub (ginkgo, fan palm): out the right edge, along the rim, back the left edge
+function fan(spread,R,n=1600){
+  const p=[[0,0]],m=80;
+  for(let i=1;i<=m;i++){const r=R(spread)*i/m;p.push([r*Math.sin(spread),-r*Math.cos(spread)])}
+  for(let i=1;i<n;i++){const f=spread-2*spread*i/n,r=R(f);p.push([r*Math.sin(f),-r*Math.cos(f)])}
+  for(let i=m;i>=1;i--){const r=R(-spread)*i/m;p.push([-r*Math.sin(spread),-r*Math.cos(spread)])}
+  return p;
+}
+function lobes(base,list,pow=1.2,round=false){
+  return a=>{let r=base;for(const [ang,L,w] of list){const d=Math.abs(angDiff(a,ang))/w;if(d<1)r+=L*(round?Math.pow(Math.cos(d*Math.PI/2),pow):Math.pow(1-d,pow))}return r};
+}
+function sym(list){const o=[];for(const l of list){o.push(l);if(l[0]!==0)o.push([-l[0],l[1],l[2]])}return o}
+// uniform resample of a closed polyline
+function resample(pts,N){
+  const n=pts.length,cum=new Float64Array(n+1);
+  for(let i=1;i<=n;i++){const a=pts[i-1],b=pts[i%n];cum[i]=cum[i-1]+Math.hypot(b[0]-a[0],b[1]-a[1])}
+  const T=cum[n],out=[];let j=0;
+  for(let k=0;k<N;k++){const d=k/N*T;while(j<n-1&&cum[j+1]<d)j++;const seg=cum[j+1]-cum[j],u=seg>0?(d-cum[j])/seg:0;
+    const a=pts[j],b=pts[(j+1)%n];out.push([a[0]+(b[0]-a[0])*u,a[1]+(b[1]-a[1])*u])}
+  return {pts:out,len:T};
+}
+const TEETH={
+  serrate:f=>f<.75?f/.75:(1-f)/.25,
+  dentate:f=>1-Math.abs(2*f-1),
+  crenate:f=>Math.pow(Math.sin(Math.PI*f),.6),
+  undulate:f=>.5+.5*Math.sin(TAU*f),
+  spiny:f=>Math.pow(1-Math.abs(2*f-1),5),
+  bristle:f=>Math.pow(1-Math.abs(2*f-1),10),
+  double:f=>.62*(f<.75?f/.75:(1-f)/.25)+.38*TEETH.serrate(frac(f*3)),
+};
+// teeth along the outward normal, measured from the base along each side so both sides lean to the apex
+function margin(pts,kind,period,amp){
+  const {pts:P,len}=resample(pts,2800),n=P.length,step=len/n,sa=signedArea(P),out=[],fn=TEETH[kind];
+  for(let i=0;i<n;i++){
+    const a=P[(i-1+n)%n],b=P[(i+1)%n];let tx=b[0]-a[0],ty=b[1]-a[1];const l=Math.hypot(tx,ty)||1;tx/=l;ty/=l;
+    let nx=-ty,ny=tx;if(sa>0){nx=-nx;ny=-ny}
+    const s=i*step,dB=Math.min(s,len-s),fade=smooth(clamp(dB/(period*2.5),0,1));
+    const v=fn(frac(dB/period))*amp*fade;out.push([P[i][0]+nx*v,P[i][1]+ny*v]);
+  }
+  return out;
+}
+// leaflet: base (index 0) at the origin, apex at (0,-1)
+function leaflet(pts){const b=pts[0];let minY=Infinity;for(const p of pts)minY=Math.min(minY,p[1]);const L=b[1]-minY;return pts.map(p=>[(p[0]-b[0])/L,(p[1]-b[1])/L])}
+function place(lf,phi,size,x,y){const c=Math.cos(phi),s=Math.sin(phi);return lf.map(([px,py])=>[x+(px*c-py*s)*size,y+(px*s+py*c)*size])}
+function pinnate(lf,pairs,{len=1,ang=1.1,size=()=>.3,term=.35,lfT=lf,lo=.1,hi=.85}={}){
+  const p=[[0,0]],ys=[];for(let i=0;i<pairs;i++)ys.push(-len*(lo+(hi-lo)*(pairs>1?i/(pairs-1):0)));
+  for(let i=0;i<pairs;i++)p.push(...place(lf,ang,size(i),0,ys[i]));
+  p.push(...place(lfT,0,term,0,-len));
+  for(let i=pairs-1;i>=0;i--)p.push(...place(lf,-ang,size(i),0,ys[i]));
+  return p;
+}
+function palmate(lf,n,spread,size=()=>1){
+  const p=[[0,0]];for(let i=0;i<n;i++){const phi=n===1?0:spread-2*spread*i/(n-1);p.push(...place(lf,phi,size(i),0,0))}return p;
+}
+const heart=(sx=.8,sy=1)=>t=>[16*Math.pow(Math.sin(t),3)*sx,(13*Math.cos(t)-5*Math.cos(2*t)-2*Math.cos(3*t)-Math.cos(4*t))*sy];
+const obcordate=()=>param(t=>{const [x,y]=heart(.9,1)(t);return [x,-y]},900,Math.PI);
+
+/* ========================================================================================= the library */
+const SHAPES=[];
+function def(key,name,latin,cat,make){SHAPES.push({key,name,latin,cat,make})}
+const P=(w,o)=>()=>profile(w,o);
+// entire margins
+def('elliptic','Elliptic','Magnolia','entire',P((f=>s=>.27*f(s))(bw(1,1))));
+def('ovate','Ovate','Syringa','entire',P((f=>s=>.33*f(s))(bw(.7,1.3))));
+def('obovate','Obovate','Obovata','entire',P((f=>s=>.32*f(s))(bw(1.35,.65))));
+def('lanceolate','Lanceolate','Nerium','entire',P((f=>s=>.12*f(s))(bw(.6,1.6))));
+def('oblanceolate','Oblanceolate','Rhododendron','entire',P((f=>s=>.13*f(s))(bw(1.6,.6))));
+def('linear','Grass blade','Poa','entire',P(s=>.035*Math.pow(1-s,.35)*Math.min(1,s*40+.5)));
+def('oblong','Oblong','Ficus elastica','entire',P(s=>.24*Math.pow(Math.max(0,1-Math.pow(Math.abs(2*s-1),5)),.22)));
+def('deltoid','Deltoid','Populus','entire',P(s=>.46*Math.pow(1-s,1.05)*Math.pow(Math.min(1,s/.08),.5)));
+def('rhomboid','Rhomboid','Rhombifolia','entire',P(s=>.36*(s<.42?s/.42:(1-s)/.58)));
+def('spatulate','Spatulate','Bellis','entire',P((f=>s=>.05*(1-s)+.27*f(s))(bw(3,.55))));
+def('falcate','Sickle','Eucalyptus','entire',P((f=>s=>.085*f(s))(bw(.7,1.4)),{bend:.28}));
+def('bodhi','Drip tip','Ficus religiosa','entire',P((f=>s=>.44*f(s))(bw(.45,2.8))));
+def('cuneate','Wedge','Cuneata','entire',P(s=>.34*s*Math.sqrt(Math.max(0,1-Math.pow(s,8)))));
+def('orbicular','Orbicular','Cercis','entire',()=>polar(a=>1+.1*Math.max(0,1-Math.abs(a)/.12)-.25*Math.exp(-Math.pow(angDiff(a,Math.PI)/.2,2))));
+def('reniform','Reniform','Asarum','entire',()=>polar(a=>1/Math.sqrt(Math.pow(Math.sin(a)/1.35,2)+Math.pow(Math.cos(a)/.85,2))-.72*Math.exp(-Math.pow(angDiff(a,Math.PI)/.3,2))));
+def('cordate','Cordate','Syringa cordata','entire',()=>param(heart(.8,1.15)));
+def('pothos','Heart, pointed','Epipremnum','entire',()=>param(t=>{const [x,y]=heart(.75,1.3)(t);return [x*(y<-8?Math.pow(Math.max(0,(y+22.2)/14.2),1.6):1),y]}));
+def('sagittate','Arrowhead','Sagittaria','entire',()=>polar(lobes(.07,[[0,1,.5],...sym([[Math.PI-.42,.78,.3]])],1)));
+def('hastate','Halberd','Rumex','entire',()=>polar(lobes(.12,[[0,1,.45],...sym([[2.05,.55,.3]])],1.1)));
+def('nasturtium','Shield','Tropaeolum','entire',()=>polar(a=>1+.055*Math.cos(5*a)));
+def('waterlily','Water lily','Nymphaea','entire',()=>polar(a=>{const d=Math.abs(angDiff(a,Math.PI));return d<.06?.05+d*14:1+.015*Math.cos(9*a)}));
+def('bamboo','Bamboo','Phyllostachys','entire',P((f=>s=>.075*f(s))(bw(.5,1.9)),{asym:.12}));
+def('iris','Sword','Iris','entire',P(s=>.06*Math.pow(1-s,.6)*Math.min(1,.7+s*6),{bend:-.06}));
+// toothed
+def('birch','Birch','Betula','toothed',()=>margin(profile((f=>s=>.37*f(s))(bw(.5,1.1))),'double',.04,.022));
+def('elm','Elm','Ulmus','toothed',()=>margin(profile((f=>s=>.3*f(s))(bw(.8,1.1)),{asym:.14}),'double',.045,.024));
+def('chestnut','Sweet chestnut','Castanea','toothed',()=>margin(profile((f=>s=>.15*f(s))(bw(.9,1.15))),'bristle',.06,.035));
+def('holly','Holly','Ilex','toothed',()=>margin(profile((f=>s=>.27*f(s))(bw(.95,1))),'spiny',.17,.075));
+def('linden','Linden','Tilia','toothed',()=>margin(param(t=>{const [x,y]=heart(.82,1.05)(t);return [x*(x>0?1.12:.9),y]}),'serrate',.6,.3));
+def('hazel','Hazel','Corylus','toothed',()=>margin(profile((f=>s=>.4*f(s))(bw(.6,1))),'double',.05,.028));
+def('cherry','Cherry','Prunus','toothed',()=>margin(profile((f=>s=>.2*f(s))(bw(.9,1.6))),'serrate',.022,.009));
+def('nettle','Nettle','Urtica','toothed',()=>margin(profile((f=>s=>.31*f(s))(bw(.5,1.3))),'serrate',.065,.04));
+def('groundivy','Ground ivy','Glechoma','toothed',()=>margin(polar(a=>1/Math.sqrt(Math.pow(Math.sin(a)/1.25,2)+Math.pow(Math.cos(a)/.95,2))-.7*Math.exp(-Math.pow(angDiff(a,Math.PI)/.3,2))),'crenate',.3,.12));
+def('pennywort','Pennywort','Hydrocotyle','toothed',()=>margin(polar(a=>1),'crenate',.42,.13));
+def('dandelion','Dandelion','Taraxacum','toothed',P((f=>s=>.2*f(s)*(.28+.72*Math.pow(1-frac(5*s+.1),1.7)))(bw(1.4,.7)),{n:1200}));
+def('thistle','Thistle','Cirsium','toothed',()=>margin(profile((f=>s=>.25*f(s)*(.3+.7*Math.pow(Math.abs(Math.sin(4.5*Math.PI*s)),.8)))(bw(1,1)),{n:1200}),'spiny',.05,.03));
+// lobed
+def('maple','Sugar maple','Acer saccharum','lobed',()=>margin(polar(lobes(.2,sym([[0,1,.45],[.98,.9,.43],[1.95,.5,.38]]),1.15)),'dentate',.45,.12));
+def('jmaple','Japanese maple','Acer palmatum','lobed',()=>margin(polar(lobes(.12,sym([[0,1,.3],[.85,.95,.3],[1.7,.8,.3],[2.5,.5,.28]]),1.1)),'serrate',.1,.035));
+def('sweetgum','Sweetgum','Liquidambar','lobed',()=>margin(polar(lobes(.1,sym([[0,1,.5],[1.25,.95,.5],[2.45,.65,.45]]),1.7)),'serrate',.08,.022));
+def('plane','Plane','Platanus','lobed',()=>margin(polar(lobes(.4,sym([[0,.7,.5],[1.05,.6,.5],[2.1,.25,.4]]),1.2)),'dentate',.35,.1));
+def('grape','Vine','Vitis','lobed',()=>margin(polar(a=>lobes(.42,sym([[0,.55,.75],[1.25,.4,.6]]),1)(a)-.32*Math.exp(-Math.pow(angDiff(a,Math.PI)/.25,2))),'dentate',.25,.08));
+def('ivy','Ivy','Hedera','lobed',()=>polar(lobes(.25,sym([[0,.8,.55],[1.15,.55,.5],[2.2,.25,.45]]),1)));
+def('fig','Fig','Ficus carica','lobed',()=>polar(lobes(.3,sym([[0,.75,.5],[1.2,.65,.5],[2.3,.25,.45]]),.7,true)));
+def('tulip','Tulip tree','Liriodendron','lobed',()=>polar(a=>lobes(.45,sym([[.62,.5,.45],[1.95,.4,.5]]),1)(a)-.22*Math.exp(-Math.pow(a/.3,2))));
+def('mitten','Mitten','Sassafras','lobed',()=>polar(lobes(.32,[[0,.75,.55],[1.25,.55,.45]],.7,true)));
+def('sassafras','Three-lobed','Sassafras albidum','lobed',()=>polar(lobes(.3,sym([[0,.75,.5],[1.3,.5,.45]]),.7,true)));
+def('oak','Oak','Quercus robur','lobed',P((f=>s=>.3*f(s)*(.5+.5*Math.pow(Math.abs(Math.sin(5.5*Math.PI*s)),.55)))(bw(1.1,.85)),{n:1200}));
+def('redoak','Red oak','Quercus rubra','lobed',P((f=>s=>.38*f(s)*(.26+.74*Math.pow(1-Math.abs(2*frac(3.5*s+.25)-1),2.4)))(bw(1,.9)),{n:1200}));
+def('monstera','Monstera','Monstera','lobed',P((f=>s=>{const c=1-.82*Math.exp(-Math.pow((frac(7*s)-.5)/.035,2));return .4*f(s)*(s>.12&&s<.9?c:1)})(bw(.55,1)),{n:1600}));
+def('banana','Banana','Musa','lobed',()=>{const r=mulberry(7),sl=(n)=>{const a=[];for(let i=0;i<n;i++)a.push(.12+.8*r());return a},R=sl(5),L=sl(7);
+  const cut=(xs,s)=>{let m=1;for(const x of xs)m=Math.min(m,1-.9*Math.exp(-Math.pow((s-x)/.004,2)));return m};
+  const w=s=>.2*Math.pow(Math.max(0,1-Math.pow(Math.abs(2*s-1),6)),.25);return profile(s=>w(s)*cut(R,s),{n:2400,wl:s=>w(s)*cut(L,s)})});
+def('fernlobe','Polypody','Polypodium','lobed',P((f=>s=>.2*f(s)*(.08+.92*Math.pow(Math.abs(Math.sin(9*Math.PI*s)),.45)))(bw(.8,1)),{n:1600}));
+def('ginkgo','Ginkgo','Ginkgo biloba','lobed',()=>fan(1.05,f=>1-.3*Math.exp(-Math.pow(f/.07,2))+.015*Math.sin(f*31)));
+def('fanpalm','Fan palm','Chamaerops','lobed',()=>fan(1.45,f=>{const g=frac((f+1.45)/2.9*13);return .55+.45*Math.pow(1-Math.abs(2*g-1),.45)},2400));
+// compound
+const lfOvate=leaflet(profile((f=>s=>.3*f(s))(bw(.8,1.1)),{n:200}));
+const lfLance=leaflet(profile((f=>s=>.17*f(s))(bw(.8,1.4)),{n:200}));
+const lfObov=leaflet(margin(profile((f=>s=>.24*f(s))(bw(1.5,.7)),{n:200}),'serrate',.05,.018));
+def('clover','Clover','Trifolium','compound',()=>palmate(leaflet(profile((f=>s=>.36*f(s))(bw(1.2,.8)),{n:200})),3,1.15,()=>.48));
+def('shamrock','Wood sorrel','Oxalis','compound',()=>palmate(leaflet(obcordate()),3,2.05,()=>.52));
+def('strawberry','Strawberry','Fragaria','compound',()=>palmate(leaflet(margin(profile((f=>s=>.33*f(s))(bw(1,1)),{n:200}),'serrate',.07,.035)),3,.85,i=>i===1?.56:.5));
+def('horsechestnut','Horse chestnut','Aesculus','compound',()=>palmate(lfObov,7,1.95,i=>.32+.2*Math.cos((i/6-.5)*Math.PI)));
+def('lupine','Lupine','Lupinus','compound',()=>palmate(leaflet(profile((f=>s=>.11*f(s))(bw(1.5,.8)),{n:200})),11,2.6,()=>.5));
+def('creeper','Virginia creeper','Parthenocissus','compound',()=>palmate(leaflet(margin(profile((f=>s=>.22*f(s))(bw(1.1,1)),{n:200}),'serrate',.06,.02)),5,1.5,i=>.38+.12*Math.cos((i/4-.5)*Math.PI)));
+def('ash','Ash','Fraxinus','compound',()=>pinnate(leaflet(margin(profile((f=>s=>.16*f(s))(bw(.8,1.4)),{n:200}),'serrate',.04,.01)),4,{len:1,ang:1.05,size:()=>.34,term:.36}));
+def('rose','Rose','Rosa','compound',()=>pinnate(leaflet(margin(profile((f=>s=>.3*f(s))(bw(.9,1.1)),{n:200}),'serrate',.06,.022)),2,{len:.7,ang:1.2,size:()=>.33,term:.37}));
+def('tamarind','Tamarind','Tamarindus','compound',()=>pinnate(leaflet(profile(s=>.2*Math.pow(Math.max(0,1-Math.pow(Math.abs(2*s-1),4)),.3),{n:120})),12,{len:1.3,ang:1.35,size:()=>.16,term:.15,lo:.06,hi:.94}));
+def('sumac','Sumac','Rhus','compound',()=>pinnate(leaflet(margin(profile((f=>s=>.14*f(s))(bw(.7,1.4)),{n:200}),'serrate',.05,.014)),6,{len:1.25,ang:1.0,size:()=>.3,term:.3}));
+def('fern','Bracken','Pteridium','compound',()=>pinnate(leaflet(profile((f=>s=>.18*f(s)*(.25+.75*Math.pow(Math.abs(Math.sin(6.5*Math.PI*s)),.5)))(bw(.6,1.1)),{n:400})),9,{len:1.25,ang:1.25,size:i=>.5*(1-i/10)+.06,term:.16,lo:.05,hi:.92}));
+def('elder','Elder','Sambucus','compound',()=>pinnate(leaflet(margin(profile((f=>s=>.24*f(s))(bw(.7,1.5)),{n:200}),'serrate',.05,.016)),2,{len:.85,ang:1.15,size:()=>.42,term:.45,lo:.15,hi:.7}));
+def('mimosa','Silk tree','Albizia','compound',()=>pinnate(leaflet(pinnate(leaflet(profile(s=>.25*Math.sin(Math.PI*s),{n:40})),8,{len:1,ang:1.3,size:()=>.14,term:.12,lo:.08,hi:.92})),4,{len:1.1,ang:1.15,size:()=>.48,term:.42}));
+
+const CATS=[['all','all'],['entire','entire'],['toothed','toothed'],['lobed','lobed'],['compound','compound'],['found','found']];
+
+/* ========================================================================================= geometry for one shape */
+function finishShape(raw,{fixStart=false}={}){
+  let p=raw.map(q=>[q[0],q[1]]);
+  let x0=Infinity,x1=-Infinity,y0=Infinity,y1=-Infinity;
+  for(const [x,y] of p){if(x<x0)x0=x;if(x>x1)x1=x;if(y<y0)y0=y;if(y>y1)y1=y}
+  const cx=(x0+x1)/2,cy=(y0+y1)/2,sc=1/Math.max(x1-x0,y1-y0);
+  p=p.map(([x,y])=>[(x-cx)*sc,(y-cy)*sc]);
+  if(fixStart){ // found outlines: start at the lowest point (the stem end)
+    let bi=0;for(let i=1;i<p.length;i++)if(p[i][1]>p[bi][1])bi=i;p=p.slice(bi).concat(p.slice(0,bi));
+  }
+  if(signedArea(p)>0)p=[p[0],...p.slice(1).reverse()];
+  const {pts,len}=resample(p,N_OUT);
+  const flat=new Float32Array(N_OUT*2);pts.forEach((q,i)=>{flat[2*i]=q[0];flat[2*i+1]=q[1]});
+  // veins: base to the apex and to lobe tips (local maxima of distance from the base)
+  const b=pts[0],d=pts.map(q=>Math.hypot(q[0]-b[0],q[1]-b[1]));let dm=0;for(const v of d)dm=Math.max(dm,v);
+  const W=Math.round(N_OUT/22),tips=[];
+  for(let i=W;i<N_OUT-W;i++){if(d[i]<.42*dm)continue;let ok=true;for(let j=i-W;j<=i+W;j++)if(d[j]>d[i]){ok=false;break}if(ok&&(!tips.length||i-tips[tips.length-1]>W))tips.push(i)}
+  // petiole direction: away from the centroid
+  let gx=0,gy=0;for(const q of pts){gx+=q[0];gy+=q[1]}gx/=N_OUT;gy/=N_OUT;
+  let px=b[0]-gx,py=b[1]-gy;const pl=Math.hypot(px,py)||1;px/=pl;py/=pl;
+  // grid of outline segments for the crossing test
+  const G=12,cells=Array.from({length:G*G},()=>[]);const cell=v=>clamp(Math.floor((v+.6)/1.2*G),0,G-1);
+  for(let i=0;i<N_OUT;i++){const j=(i+1)%N_OUT,ax=flat[2*i],ay=flat[2*i+1],bx=flat[2*j],by=flat[2*j+1];
+    for(let gy2=cell(Math.min(ay,by));gy2<=cell(Math.max(ay,by));gy2++)for(let gx2=cell(Math.min(ax,bx));gx2<=cell(Math.max(ax,bx));gx2++)cells[gy2*G+gx2].push(i)}
+  let path='';for(let i=0;i<N_OUT;i+=2)path+=(i?'L':'M')+pts[i][0].toFixed(4)+' '+pts[i][1].toFixed(4);path+='Z';
+  const p2=new Path2D(path);
+  let rad=0;for(const q of pts)rad=Math.max(rad,Math.hypot(q[0],q[1]));
+  return {flat,len,tips,base:b,pet:[px,py],grid:{G,cells:cells.map(c=>Int32Array.from(c))},path,p2,rad};
+}
+function sampleFound(src){
+  const svg=document.getElementById('sampler');let best=null,bestA=0;
+  for(const pd of src.paths){
+    const el=document.createElementNS(NS,'path');el.setAttribute('d',pd.d);if(pd.t)el.setAttribute('transform',pd.t);svg.appendChild(el);
+    let L=0;try{L=el.getTotalLength()}catch(e){L=0}
+    if(L>0){
+      const tl=el.transform.baseVal.consolidate(),m=tl?tl.matrix:null;
+      const n=Math.min(6000,Math.max(800,Math.round(L/.4))),st=L/n,raw=[];
+      for(let i=0;i<=n;i++){const q=el.getPointAtLength(Math.min(L,i*st));raw.push([q.x,q.y])}
+      let run=[raw[0]];const runs=[];
+      for(let i=1;i<raw.length;i++){const a=raw[i-1],c=raw[i];if(Math.hypot(c[0]-a[0],c[1]-a[1])>st*3){runs.push(run);run=[]}run.push(c)}runs.push(run);
+      for(let r of runs){if(r.length<40)continue;if(m)r=r.map(([x,y])=>[m.a*x+m.c*y+m.e,m.b*x+m.d*y+m.f]);const A=Math.abs(signedArea(r));let x0=Infinity,x1=-Infinity,y0=Infinity,y1=-Infinity;for(const [x,y] of r){if(x<x0)x0=x;if(x>x1)x1=x;if(y<y0)y0=y;if(y>y1)y1=y}
+        if(A>.94*(x1-x0)*(y1-y0))continue; // a frame or background rectangle, not a leaf
+        if(A>bestA){bestA=A;best=r}}
+    }
+    svg.removeChild(el);
+  }
+  return best;
+}
+// pre-traced outline: 2+2 chars first point (12-bit), then one char per coordinate step
+// (index-32, -31..31), or 'A' + 2 chars for an absolute value
+const B64='ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+function decodeOutline(o){
+  const v=c=>B64.indexOf(c),two=i=>v(o[i])*64+v(o[i+1]);
+  let x=two(0),y=two(2),i=4;const pts=[[x,y]];
+  while(i<o.length){const c=[0,0];for(let k=0;k<2;k++){if(o[i]==='A'){c[k]=two(i+1);i+=3}else{c[k]=(k?y:x)+v(o[i])-32;i++}}x=c[0];y=c[1];pts.push([x,y])}
+  return pts;
+}
+// trace sources that still carry raw `paths` (fresh from import_leaves.py) into `o` strings:
+// open the page, run copy(herbierBake()) in the console, save to a file, then
+// python3 import_leaves.py --baked <file>
+function encodeOutline(raw){
+  const {pts}=resample(raw,720);let x0=Infinity,y0=Infinity,x1=-Infinity,y1=-Infinity;
+  for(const [x,y] of pts){x0=Math.min(x0,x);x1=Math.max(x1,x);y0=Math.min(y0,y);y1=Math.max(y1,y)}
+  const s=2047/Math.max(x1-x0,y1-y0),two=q=>B64[q>>6]+B64[q&63];let out='',px=0,py=0;
+  pts.forEach(([x,y],i)=>{const qx=Math.round((x-x0)*s),qy=Math.round((y-y0)*s);
+    if(!i)out+=two(qx)+two(qy);else for(const [q,p] of [[qx,px],[qy,py]]){const d=q-p;out+=d>=-31&&d<=31?B64[d+32]:'A'+two(q)}
+    px=qx;py=qy});
+  return out;
+}
+window.herbierBake=()=>JSON.stringify(FOUND_SOURCES.filter(src=>!(FOUND_META[src.key]||{}).skip).map(src=>{
+  if(src.o)return src;const raw=sampleFound(src);if(!raw)return null;const {paths,...rest}=src;return {...rest,o:encodeOutline(raw)}}).filter(Boolean));
+function buildLibrary(){
+  for(const s of SHAPES){try{Object.assign(s,finishShape(s.make()))}catch(e){console.warn('shape',s.key,e);s.bad=true}}
+  for(const src of FOUND_SOURCES){
+    const meta=FOUND_META[src.key]||{};if(meta.skip)continue;const raw=src.o?decodeOutline(src.o):sampleFound(src);if(!raw)continue;
+    let r=raw;if(meta.rot){const a=meta.rot*Math.PI/180,c=Math.cos(a),s=Math.sin(a);r=r.map(([x,y])=>[x*c-y*s,x*s+y*c])}
+    const sh={key:'f-'+src.key,name:meta.name||src.title,latin:meta.latin||'',cat:'found',src};
+    Object.assign(sh,finishShape(r,{fixStart:true}));SHAPES.push(sh);
+  }
+  for(let i=SHAPES.length-1;i>=0;i--)if(SHAPES[i].bad)SHAPES.splice(i,1);
+  const rank=s=>{const i=FIRST.indexOf(s.key);return i<0?FIRST.length:i};
+  SHAPES.forEach((s,i)=>s.at=i);SHAPES.sort((a,b)=>rank(a)-rank(b)||a.at-b.at);
+  let n=0;SHAPES.forEach(s=>{s.h=hashStr(s.key);if(!HIDDEN.has(s.key))s.no=++n});
+}
+// the plainest blades stay known (old sheets and links still open) but are not in the drawer
+const HIDDEN=new Set(['elliptic','ovate','obovate','lanceolate','oblanceolate','linear','oblong','deltoid','rhomboid','spatulate','cuneate','orbicular']);
+// the drawer starts with the shapes that make the most interesting tracks
+const FIRST=['jmaple','monstera','fern','oak','sweetgum','ginkgo','mimosa','horsechestnut','holly','thistle','fanpalm','creeper','dandelion','maple','redoak','tulip','plane','sumac','banana','grape'];
+// shapes removed as near-copies of another: saved sheets get the one that stayed
+const SHAPE_ALIAS={needle:'linear',willow:'bamboo',beech:'elliptic',walnut:'ash',
+  ...Object.fromEntries(Object.entries(FOUND_META).filter(([k,m])=>m.skip&&k.includes('hickey')).map(([k])=>['f-'+k,'ovate']))};
+const shapeBy=k=>SHAPES.find(s=>s.key===(SHAPE_ALIAS[k]||k));
+
+/* ========================================================================================= voices */
+// the canvas's neutrals (melt/style.css, Console Caps)
+const INK={well:'#141311',recess:'#1c1a18',print:'#ddd5c4',hairline:'rgba(221,213,196,.13)'};
+const VOICES=[
+  {key:'pluck',  name:'pluck',  col:'#74a77b', oct:0},   // colours: the design system's track palette (slots 3 2 0 9 1 6)
+  {key:'marimba',name:'marimba',col:'#c87b90', oct:0},
+  {key:'bell',   name:'bell',   col:'#7e8fcd', oct:1},
+  {key:'wood',   name:'wood',   col:'#a14e78', oct:1},
+  {key:'glass',  name:'glass',  col:'#9874b7', oct:1},
+  {key:'skin',   name:'skin',   col:'#aaa95c', oct:-1},
+];
+const SCALES=[
+  {key:'pent',name:'pentatonic',st:[0,2,4,7,9]},
+  {key:'mpent',name:'minor',st:[0,3,5,7,10]},
+  {key:'dor',name:'dorian',st:[0,2,3,5,7,9,10]},
+  {key:'hira',name:'hirajōshi',st:[0,2,3,7,8]},
+  {key:'whole',name:'whole tone',st:[0,2,4,6,8,10]},
+];
+/* drum machines: a leaf given one of a kit's drums plays that drum's note on the kit's channel, and its
+   note (scale degree) sets the drum's tune CC just before each hit. CCs from midi.guide (CC BY-SA 4.0);
+   notes = Roland's usual 808 map (36 kick ... 56 cowbell); all checked on a TR-08 (melt_plugins/tools/tr08_check.swift). */
+const KITS=[
+  {key:'tr08',name:'TR-08',ch:9,drums:[
+    {k:'BD',name:'bass drum',n:36,tune:20},{k:'SD',name:'snare',n:38,tune:25},{k:'LT',name:'low tom',n:43,tune:46},
+    {k:'MT',name:'mid tom',n:47,tune:49},{k:'HT',name:'high tom',n:50,tune:52},{k:'RS',name:'rim shot',n:37,tune:55},
+    {k:'CP',name:'hand clap',n:39,tune:58},{k:'CH',name:'closed hat',n:42,tune:61},{k:'OH',name:'open hat',n:46,tune:80},
+    {k:'CY',name:'cymbal',n:49,tune:83},{k:'CB',name:'cowbell',n:56,tune:86}]},
+];
+const kitOf=()=>KITS.find(k=>k.key===state.kit)||null;
+const drumOf=l=>{const k=kitOf();return k&&l.drum>=0&&l.drum<k.drums.length?k.drums[l.drum]:null};
+// the leaf's note as a tune value: the scale's semitones from the root (the voice's octave left out), 4 a step
+function tuneOf(l){return clamp(Math.round(64+4*(midiOf(l)-12*VOICES[l.voice].oct-ROOT)),0,127)}
+const NOTE_NAMES=['C','C♯','D','E♭','E','F','F♯','G','A♭','A','B♭','B'];
+const ROOT=50; // D3
+function midiOf(leaf){const sc=SCALES.find(s=>s.key===state.scale)||SCALES[0],n=sc.st.length,d=leaf.deg;
+  return ROOT+12*Math.floor(d/n)+sc.st[((d%n)+n)%n]+12*VOICES[leaf.voice].oct}
+const noteName=m=>NOTE_NAMES[m%12]+(Math.floor(m/12)-1);
+const mtof=m=>440*Math.pow(2,(m-69)/12);
+
+let ctx=null,bus=null,verb=null,noiseBuf=null;const ksCache=new Map();
+function initAudio(){
+  ctx=new (window.AudioContext||window.webkitAudioContext)();
+  const comp=ctx.createDynamicsCompressor();comp.threshold.value=-14;comp.ratio.value=4;comp.attack.value=.003;comp.release.value=.2;
+  const master=ctx.createGain();master.gain.value=.8;comp.connect(master).connect(ctx.destination);
+  bus=ctx.createGain();bus.gain.value=.55;bus.connect(comp);
+  // seeded room: exponentially decaying noise, slightly different per channel
+  const r=mulberry(1234),len=Math.floor(ctx.sampleRate*2.4),ir=ctx.createBuffer(2,len,ctx.sampleRate);
+  for(let c=0;c<2;c++){const d=ir.getChannelData(c);for(let i=0;i<len;i++){const t=i/ctx.sampleRate;d[i]=(r()*2-1)*Math.exp(-t*2.6)*(t<.01?t/.01:1)}}
+  const conv=ctx.createConvolver();conv.buffer=ir;verb=ctx.createGain();verb.gain.value=.22;verb.connect(conv).connect(comp);
+  const nr=mulberry(99);noiseBuf=ctx.createBuffer(1,ctx.sampleRate,ctx.sampleRate);const nd=noiseBuf.getChannelData(0);for(let i=0;i<nd.length;i++)nd[i]=nr()*2-1;
+}
+function ksBuffer(f){
+  const k=Math.round(f*4);if(ksCache.has(k))return ksCache.get(k);
+  const sr=ctx.sampleRate,len=Math.floor(sr*1.4),b=ctx.createBuffer(1,len,sr),d=b.getChannelData(0),N=Math.max(2,Math.round(sr/f)),r=mulberry(k);
+  let lp=0;for(let i=0;i<N;i++){lp=lp*.5+(r()*2-1)*.5;d[i]=lp}
+  for(let i=N;i<len;i++)d[i]=.4985*(d[i-N]+d[i-N-1>=0?i-N-1:0]);
+  ksCache.set(k,b);return b;
+}
+function env(g,t,a,peak,dec){g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(peak,t+a);g.gain.setTargetAtTime(0,t+a,dec/4)}
+function osc(type,f,t,dur,dest){const o=ctx.createOscillator();o.type=type;o.frequency.setValueAtTime(f,t);o.connect(dest);o.start(t);o.stop(t+dur);return o}
+/* MIDI out: instead of its own sound the page can play your instruments, one channel per voice
+   (pluck = 1 ... skin = 6), each hit a note of a quarter beat, timed to the audio clock */
+let midiAcc=null,OUT=(()=>{try{return localStorage.getItem('herbier.out')||''}catch(e){return ''}})();   // '' = this page, else a port name
+const midiOut=()=>{if(!midiAcc||!OUT)return null;for(const o of midiAcc.outputs.values())if(o.name===OUT&&o.state!=='disconnected')return o;return null};
+async function connectMidi(){
+  if(!navigator.requestMIDIAccess)return;
+  try{midiAcc=await navigator.requestMIDIAccess({sysex:false});midiAcc.onstatechange=renderOut}catch(e){}
+  renderOut();
+}
+function renderOut(){
+  const sel=document.getElementById('out');if(!sel)return;
+  const esc=x=>String(x).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+  let o=`<option value="">sound</option>`;
+  if(midiAcc)for(const p of midiAcc.outputs.values())o+=`<option value="${esc(p.name)}">MIDI: ${esc(p.name)}</option>`;
+  else o+=`<option value="\u0001">MIDI…</option>`;
+  if(OUT&&!midiAcc)o+=`<option value="${esc(OUT)}">MIDI: ${esc(OUT)}</option>`;
+  sel.innerHTML=o;sel.value=OUT;if(sel.value!==OUT)sel.value='';
+}
+function midiNote(vi,m,t,gain){
+  const o=midiOut();if(!o)return false;
+  const ts=performance.now()+Math.max(0,t-ctx.currentTime)*1000,c=vi&15,v=clamp(Math.round(gain/.55*112),1,127);
+  try{o.send([0x90|c,m&127,v],ts);o.send([0x80|c,m&127,0],ts+15000/state.bpm)}catch(e){}
+  return true;
+}
+function midiDrum(d,l,t,gain){
+  const o=midiOut(),k=kitOf();if(!o||!k)return false;
+  const ts=performance.now()+Math.max(0,t-ctx.currentTime)*1000,c=k.ch,v=clamp(Math.round(gain/.55*112),1,127);
+  try{if(d.tune!=null)o.send([0xB0|c,d.tune,tuneOf(l)],ts);o.send([0x90|c,d.n,v],ts);o.send([0x80|c,d.n,0],ts+15000/state.bpm)}catch(e){}
+  return true;
+}
+// a leaf's hit: its drum when it has one (and MIDI goes out), else its voice
+function playLeaf(l,t,gain,pan){const d=drumOf(l);if(d&&playDrum(d,l,t,gain))return;playVoice(l.voice,midiOf(l),t,gain,pan)}
+let playDrum=(d,l,t,gain)=>OUT?midiDrum(d,l,t,gain):false;
+function playVoice(vi,midi,t,gain,pan){
+  if(OUT&&midiNote(vi,midi,t,gain))return;
+  const out=ctx.createGain();out.gain.value=gain;const p=ctx.createStereoPanner?ctx.createStereoPanner():null;
+  if(p){p.pan.value=clamp(pan,-1,1);out.connect(p);p.connect(bus);p.connect(verb)}else{out.connect(bus);out.connect(verb)}
+  const f=mtof(midi),key=VOICES[vi].key;
+  if(key==='pluck'){const s=ctx.createBufferSource();s.buffer=ksBuffer(f);const g=ctx.createGain();g.gain.setValueAtTime(.9,t);g.gain.setTargetAtTime(0,t+.9,.12);s.connect(g).connect(out);s.start(t);s.stop(t+1.4)}
+  else if(key==='marimba'){const g=ctx.createGain(),g2=ctx.createGain();env(g,t,.002,.8,.9);env(g2,t,.001,.35,.12);osc('sine',f,t,1.2,g);osc('sine',f*4,t,.3,g2);g.connect(out);g2.connect(out)}
+  else if(key==='bell'){const g=ctx.createGain();env(g,t,.003,.45,2.2);const c=ctx.createOscillator();c.frequency.value=f;const m=ctx.createOscillator();m.frequency.value=f*1.41;const mg=ctx.createGain();
+    mg.gain.setValueAtTime(f*2.2,t);mg.gain.exponentialRampToValueAtTime(f*.05,t+1.4);m.connect(mg).connect(c.frequency);c.connect(g).connect(out);c.start(t);m.start(t);c.stop(t+2.4);m.stop(t+2.4)}
+  else if(key==='wood'){const s=ctx.createBufferSource();s.buffer=noiseBuf;const bp=ctx.createBiquadFilter();bp.type='bandpass';bp.frequency.value=f*1.5;bp.Q.value=14;const g=ctx.createGain();env(g,t,.001,2.4,.09);
+    s.connect(bp).connect(g).connect(out);s.start(t,(midi*0.0137)%.8,.2);const g2=ctx.createGain();env(g2,t,.001,.5,.07);osc('triangle',f,t,.2,g2);g2.connect(out)}
+  else if(key==='glass'){const g=ctx.createGain();env(g,t,.012,.4,1.6);osc('sine',f,t,1.8,g);const g2=ctx.createGain();env(g2,t,.006,.16,.6);osc('sine',f*2.76,t,1,g2);const g3=ctx.createGain();env(g3,t,.004,.07,.25);osc('sine',f*5.4,t,.5,g3);
+    g.connect(out);g2.connect(out);g3.connect(out)}
+  else if(key==='skin'){const g=ctx.createGain();env(g,t,.002,1,.42);const o=ctx.createOscillator();o.type='sine';o.frequency.setValueAtTime(f*2.4,t);o.frequency.exponentialRampToValueAtTime(f,t+.06);o.connect(g).connect(out);o.start(t);o.stop(t+.6);
+    const s=ctx.createBufferSource();s.buffer=noiseBuf;const lp=ctx.createBiquadFilter();lp.type='lowpass';lp.frequency.value=2200;const gn=ctx.createGain();env(gn,t,.001,.25,.03);s.connect(lp).connect(gn).connect(out);s.start(t,.3,.08)}
+}
+
+/* ========================================================================================= state */
+// storage keys keep the app's first name (herbier) so sheets saved before the rename still load
+const LS_CUR='herbier.current.v2',LS_SHEETS='herbier.sheets';
+let state={v:1,bpm:96,scale:'pent',hits:'all',kit:'',seed:1,nextId:1,leaves:[]};
+let sheets=[];
+let selId=null;
+let playing=false,beatAnchor=0,ctxAnchor=0,schedT=0;
+let prevPos=new Map(),contacts=new Set(),lastHit=new Map(),events=[],recentHits=[];
+const leafBy=id=>state.leaves.find(l=>l.id===id);
+
+function loopBeats(l){if(l.mode==='free'){const s=shapeBy(l.shape);return Math.max(.25,s.len*l.size/PX_PER_BEAT)}return 4/l.mode}
+function beatsAt(t){return playing?beatAnchor+Math.max(0,t-ctxAnchor)*state.bpm/60:beatAnchor}
+function curBeats(){return ctx?beatsAt(ctx.currentTime):beatAnchor}
+// l.mir: the leaf is mirrored across its own axis (local x negated). That reverses the sense
+// the outline is run in on screen, so the phase runs the other way to keep l.dir = what you see.
+const dirOf=l=>l.mir?-l.dir:l.dir;
+function phaseOf(l,B){return l.u0+dirOf(l)*B/loopBeats(l)}
+// change something that alters loop length / direction without the ball jumping
+function keepPhase(l,fn){const B=curBeats(),ph=phaseOf(l,B);fn();l.u0=ph-dirOf(l)*B/loopBeats(l);l.ver=(l.ver||0)+1}
+// flips as seen on screen: left-right / top-bottom, whatever the leaf's rotation
+function flipLeaf(l,vertical){keepPhase(l,()=>{l.mir=!l.mir;l.rot=vertical?Math.PI-l.rot:-l.rot})}
+
+function newLeaf(shape,x,y,o={}){
+  const s=shapeBy(shape);const ci=CATS.findIndex(c=>c[0]===s.cat);
+  const l={id:state.nextId++,shape,x,y,size:o.size||220,rot:o.rot||0,mir:!!o.mir,mode:o.mode||'free',balls:o.balls||1,dir:o.dir||1,
+    voice:o.voice!=null?o.voice:(ci+s.h%3)%VOICES.length,deg:o.deg!=null?o.deg:(s.h>>>4)%8,drum:o.drum!=null?o.drum:-1,u0:0,ver:0};
+  const B=curBeats();l.u0=l.mode==='free'?-dirOf(l)*B/loopBeats(l):0;
+  return l;
+}
+function ballWorld(l,s,k,B,out){
+  const ph=frac(phaseOf(l,B)+k/l.balls),fi=ph*N_OUT,i=Math.floor(fi)%N_OUT,j=(i+1)%N_OUT,u=fi-Math.floor(fi),f=s.flat;
+  const lx=(f[2*i]+(f[2*j]-f[2*i])*u)*(l.mir?-1:1),ly=f[2*i+1]+(f[2*j+1]-f[2*i+1])*u,c=Math.cos(l.rot),sn=Math.sin(l.rot);
+  out[0]=l.x+(lx*c-ly*sn)*l.size;out[1]=l.y+(lx*sn+ly*c)*l.size;return out;
+}
+function toLocal(l,x,y,out){const dx=(x-l.x)/l.size,dy=(y-l.y)/l.size,c=Math.cos(l.rot),s=Math.sin(l.rot);out[0]=(dx*c+dy*s)*(l.mir?-1:1);out[1]=-dx*s+dy*c;return out}
+function toWorld(l,lx,ly){const c=Math.cos(l.rot),s=Math.sin(l.rot);if(l.mir)lx=-lx;return [l.x+(lx*c-ly*s)*l.size,l.y+(lx*s+ly*c)*l.size]}
+
+/* ========================================================================================= collisions + scheduler */
+function segX(ax,ay,bx,by,cx,cy,dx,dy){const r1=bx-ax,r2=by-ay,s1=dx-cx,s2=dy-cy,den=r1*s2-r2*s1;if(den===0)return false;
+  const t=((cx-ax)*s2-(cy-ay)*s1)/den,u=((cx-ax)*r2-(cy-ay)*r1)/den;return t>=0&&t<=1&&u>=0&&u<=1}
+let stamp=new Int32Array(N_OUT),stampN=1;const LA=[0,0],LB=[0,0];
+function crosses(l,s,ax,ay,bx,by){
+  // quick reject: segment far from the leaf's bounding circle
+  const R=s.rad*l.size+2;if(Math.hypot(ax-l.x,ay-l.y)>R&&Math.hypot(bx-l.x,by-l.y)>R)return false;
+  toLocal(l,ax,ay,LA);toLocal(l,bx,by,LB);
+  const {G,cells}=s.grid,f=s.flat,cell=v=>Math.floor((v+.6)/1.2*G);
+  const gx0=cell(Math.min(LA[0],LB[0])),gx1=cell(Math.max(LA[0],LB[0])),gy0=cell(Math.min(LA[1],LB[1])),gy1=cell(Math.max(LA[1],LB[1]));
+  if(gx1<0||gy1<0||gx0>=G||gy0>=G)return false;
+  stampN++;
+  for(let gy=Math.max(0,gy0);gy<=Math.min(G-1,gy1);gy++)for(let gx=Math.max(0,gx0);gx<=Math.min(G-1,gx1);gx++){
+    const c=cells[gy*G+gx];
+    for(let q=0;q<c.length;q++){const i=c[q];if(stamp[i]===stampN)continue;stamp[i]=stampN;const j=(i+1)%N_OUT;
+      if(segX(LA[0],LA[1],LB[0],LB[1],f[2*i],f[2*i+1],f[2*j],f[2*j+1]))return true}
+  }
+  return false;
+}
+function hit(t,kind,a,b,x,y,leafHit){
+  // gentle cap: at most 8 hits in any 30 ms
+  while(recentHits.length&&recentHits[0]<t-.03)recentHits.shift();
+  if(recentHits.length>=8)return;recentHits.push(t);
+  const pan=x/SHEET_W*1.6-.8;
+  if(kind==='x'){playLeaf(leafHit,t,.55,pan)}
+  else{playLeaf(a,t,.32,pan);playLeaf(b,t,.32,pan)}
+  events.push({t,kind,x,y,a:a.id,b:b?b.id:0,hit:leafHit?leafHit.id:0});
+  if(events.length>400)events.splice(0,events.length-400);
+}
+const BW=[0,0];
+function stepAt(t){
+  const B=beatsAt(t),cur=new Map(),list=[];
+  for(const l of state.leaves){const s=shapeBy(l.shape);for(let k=0;k<l.balls;k++){ballWorld(l,s,k,B,BW);const key=l.id*8+k;const e={key,l,s,x:BW[0],y:BW[1],ver:l.ver};cur.set(key,e);list.push(e)}}
+  // ball crossing another leaf's outline
+  if(state.hits!=='meet')for(const e of list){
+    const p=prevPos.get(e.key);if(!p||p.ver!==e.ver)continue;
+    for(const o of state.leaves){if(o===e.l)continue;const s=shapeBy(o.shape);
+      if(crosses(o,s,p.x,p.y,e.x,e.y)){const hk=e.key+':'+o.id,lt=lastHit.get(hk);if(lt!=null&&t-lt<REFRACT)continue;lastHit.set(hk,t);hit(t,'x',e.l,null,e.x,e.y,o)}}
+  }
+  // ball meets ball (rising edge of contact)
+  const now=new Set();
+  for(let i=0;i<list.length;i++)for(let j=i+1;j<list.length;j++){const a=list[i],b=list[j];if(a.l===b.l)continue;
+    const dx=a.x-b.x,dy=a.y-b.y;if(dx*dx+dy*dy<4*BALL_R*BALL_R){const k=a.key+'-'+b.key;now.add(k);
+      if(!contacts.has(k)){const lt=lastHit.get(k);if(lt==null||t-lt>=REFRACT){lastHit.set(k,t);hit(t,'c',a.l,b.l,(a.x+b.x)/2,(a.y+b.y)/2,null)}}}}
+  contacts=now;prevPos=cur;
+}
+function schedule(){
+  if(!playing||!ctx)return;
+  const now=ctx.currentTime,end=now+LOOK;
+  if(schedT<now-.05){schedT=now;prevPos.clear()}
+  let guard=0;while(schedT<end&&guard++<400){schedT+=DT;stepAt(schedT)}
+  if(lastHit.size>4000){const cut=now-1;for(const [k,v] of lastHit)if(v<cut)lastHit.delete(k)}
+}
+setInterval(schedule,TICK_MS);
+
+function play(){
+  if(!ctx)initAudio();ctx.resume();
+  if(playing)return;
+  ctxAnchor=ctx.currentTime+.05;schedT=ctxAnchor;prevPos.clear();contacts.clear();playing=true;updateHeader();
+}
+function pause(){if(!playing)return;beatAnchor=beatsAt(ctx.currentTime);playing=false;events=events.filter(e=>e.t<=ctx.currentTime);updateHeader()}
+function restart(){
+  for(const l of state.leaves){l.u0=0;l.ver++}
+  beatAnchor=0;if(ctx){ctxAnchor=ctx.currentTime+.05;schedT=ctxAnchor}prevPos.clear();contacts.clear();save();
+}
+function setTempo(bpm){const B=curBeats();state.bpm=bpm;beatAnchor=B;if(ctx&&playing)ctxAnchor=ctx.currentTime;for(const l of state.leaves)l.ver++;save()}
+
+/* ========================================================================================= persistence */
+let saveT=0;
+function save(){if(!window.herbierReady)return;clearTimeout(saveT);saveT=setTimeout(()=>{try{localStorage.setItem(LS_CUR,JSON.stringify(snapshot()))}catch(e){}dropStaleHash()},250)}
+function saveNow(){if(!window.herbierReady)return;clearTimeout(saveT);try{localStorage.setItem(LS_CUR,JSON.stringify(snapshot()))}catch(e){}}
+window.addEventListener('pagehide',saveNow);
+document.addEventListener('visibilitychange',()=>{if(document.hidden)saveNow()});
+function snapshot(){return {v:1,bpm:state.bpm,scale:state.scale,hits:state.hits,...(state.kit?{kit:state.kit}:{}),seed:state.seed,nextId:state.nextId,
+  leaves:state.leaves.map(l=>({id:l.id,shape:l.shape,x:+l.x.toFixed(1),y:+l.y.toFixed(1),size:+l.size.toFixed(1),rot:+l.rot.toFixed(4),...(l.mir?{mir:1}:{}),mode:l.mode,balls:l.balls,dir:l.dir,voice:l.voice,deg:l.deg,...(l.drum>=0?{drum:l.drum}:{}),u0:+frac(phaseOf(l,PLUGIN?0:curBeats())).toFixed(5)}))}}
+function restore(snap){
+  if(!snap||!Array.isArray(snap.leaves))return false;
+  state.bpm=clamp(+snap.bpm||96,40,200);state.scale=SCALES.some(s=>s.key===snap.scale)?snap.scale:'pent';state.seed=snap.seed||1;state.hits=snap.hits==='meet'?'meet':'all';
+  state.kit=KITS.some(k=>k.key===snap.kit)?snap.kit:'';
+  beatAnchor=0;if(ctx){ctxAnchor=ctx.currentTime;schedT=ctx.currentTime}
+  state.leaves=snap.leaves.filter(l=>shapeBy(l.shape)).map(l=>({...l,shape:shapeBy(l.shape).key,mir:!!l.mir,mode:l.mode==='free'?'free':clamp(l.mode|0,1,12),balls:clamp(l.balls|0,1,4),dir:l.dir<0?-1:1,voice:clamp(l.voice|0,0,VOICES.length-1),deg:l.deg|0,drum:l.drum!=null?l.drum|0:-1,u0:+l.u0||0,ver:0}));
+  state.nextId=Math.max(snap.nextId||1,...state.leaves.map(l=>l.id+1),1);
+  selId=null;prevPos.clear();contacts.clear();events=[];return true;
+}
+/* ---- shareable links: #s=<sheet>, the sheet as a compact array, deflated, base64url ------- */
+// [2, bpm, scale, hits, seed, [shape, x, y, size, rot*1000, laps (0 = free), balls, dir, voice, note, phase*1000, mirrored 0|1], ...]
+// [3, bpm, scale, hits, seed, kit, [... as 2, drum + 1 (0 = none)], ...] when a kit is chosen or a leaf has a drum
+function packSheet(){const sn=snapshot(),v3=!!sn.kit||sn.leaves.some(l=>l.drum>=0);
+  return JSON.stringify([v3?3:2,sn.bpm,sn.scale,sn.hits==='meet'?1:0,sn.seed,...(v3?[sn.kit||'']:[]),...sn.leaves.map(l=>[l.shape,Math.round(l.x),Math.round(l.y),Math.round(l.size),Math.round(l.rot*1000),l.mode==='free'?0:l.mode,l.balls,l.dir,l.voice,l.deg,Math.round(l.u0*1000),l.mir?1:0,...(v3?[l.drum>=0?l.drum+1:0]:[])])])}
+function unpackSheet(txt){const a=JSON.parse(txt);if(!Array.isArray(a)||(a[0]!==2&&a[0]!==3))return null;const v3=a[0]===3;
+  return {v:1,bpm:a[1],scale:a[2],hits:a[3]?'meet':'all',seed:a[4],kit:v3?String(a[5]||''):'',nextId:1,leaves:a.slice(v3?6:5).map((l,i)=>({id:i+1,shape:String(l[0]),x:+l[1]||0,y:+l[2]||0,size:clamp(+l[3]||200,40,900),rot:(+l[4]||0)/1000,mode:l[5]?l[5]:'free',balls:l[6],dir:l[7],voice:l[8],deg:l[9],u0:(+l[10]||0)/1000,mir:!!l[11],drum:v3?(l[12]|0)-1:-1}))}}
+const b64u=bytes=>{let s='';for(const b of bytes)s+=String.fromCharCode(b);return btoa(s).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'')};
+const unb64u=t=>Uint8Array.from(atob(t.replace(/-/g,'+').replace(/_/g,'/')),c=>c.charCodeAt(0));
+async function pipe(bytes,stream){return new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(stream)).arrayBuffer())}
+async function sheetHash(){const raw=new TextEncoder().encode(packSheet());
+  if(window.CompressionStream){try{return 'z'+b64u(await pipe(raw,new CompressionStream('deflate-raw')))}catch(e){}}
+  return 'j'+b64u(raw)}
+async function sheetFromHash(h){const raw=unb64u(h.slice(1)); // h = 'z' or 'j' + data
+  return unpackSheet(new TextDecoder().decode(h[0]==='z'?await pipe(raw,new DecompressionStream('deflate-raw')):raw))}
+let hashPack=null; // the sheet the address bar's link holds; edited away from it, the link is dropped
+function dropStaleHash(){if(hashPack&&packSheet()!==hashPack){hashPack=null;history.replaceState(null,'',location.pathname+location.search)}}
+async function shareSheet(){
+  const h=await sheetHash();history.replaceState(null,'','#s='+h);hashPack=packSheet();
+  let ok=false;try{await navigator.clipboard.writeText(location.href);ok=true}catch(e){}
+  const b=$('save');b.textContent=ok?'link copied':'link in address bar';b.classList.add('on');
+  clearTimeout(shareSheet.t);shareSheet.t=setTimeout(()=>{b.textContent='keep';b.classList.remove('on')},1800);
+}
+async function openHash(){
+  const m=location.hash.match(/^#s=([zj][A-Za-z0-9_-]+)$/);if(!m)return false;
+  let sn=null;try{sn=await sheetFromHash(m[1])}catch(e){}
+  if(!sn||!restore(sn))return false;
+  hashPack=packSheet();saveNow();updateHeader();renderCards();buildLabel();return true;
+}
+window.addEventListener('hashchange',()=>{if(window.herbierReady)openHash()});
+function loadSheets(){try{sheets=JSON.parse(localStorage.getItem(LS_SHEETS)||'[]')}catch(e){sheets=[]}}
+function storeSheets(){try{localStorage.setItem(LS_SHEETS,JSON.stringify(sheets))}catch(e){}}
+
+/* ========================================================================================= arrangements */
+function scatter(seed){
+  const r=mulberry(seed*2654435761>>>0);r();
+  const pool=SHAPES.filter(s=>!HIDDEN.has(s.key)&&(s.cat!=='found'||r()<.5));
+  const n=5+Math.floor(r()*3);state.leaves=[];selId=null;
+  const cx=SHEET_W/2,cy=SHEET_H/2;
+  for(let i=0;i<n;i++){
+    const s=pool[Math.floor(r()*pool.length)],a=r()*TAU,d=40+r()*170;
+    const modes=['free','free',2,3,3,4,5,6];
+    state.leaves.push(newLeaf(s.key,cx+Math.cos(a)*d*1.35,cy+Math.sin(a)*d*.85,{size:170+r()*150,rot:(r()-.5)*1.6,mode:modes[Math.floor(r()*modes.length)],balls:r()<.25?2:1,dir:r()<.3?-1:1,deg:Math.floor(r()*9)}));
+  }
+  state.seed=seed;prevPos.clear();contacts.clear();save();buildLabel();updateHeader();renderCards();
+}
+// the first sheet: three leaves laid on one another, 3 against 4 against free
+function stacked(){
+  state.leaves=[];selId=null;const cx=SHEET_W/2,cy=SHEET_H/2;
+  state.leaves.push(newLeaf('maple',cx,cy,{size:330,rot:0,mode:3,voice:1,deg:2}));
+  state.leaves.push(newLeaf('ginkgo',cx,cy+10,{size:300,rot:.4,mode:4,voice:2,deg:4}));
+  state.leaves.push(newLeaf('oak',cx,cy,{size:340,rot:-.55,mode:'free',voice:0,deg:0}));
+  state.seed=1;prevPos.clear();contacts.clear();save();
+}
+function addShape(key){
+  const r=mulberry(state.nextId*7919+state.seed);const a=r()*TAU,d=r()*140;
+  const l=newLeaf(key,SHEET_W/2+Math.cos(a)*d*1.3,SHEET_H/2+Math.sin(a)*d*.8,{rot:(r()-.5)*.9,size:190+r()*70});
+  state.leaves.push(l);selId=l.id;save();buildLabel();renderCards();
+}
+function removeLeaf(id){state.leaves=state.leaves.filter(l=>l.id!==id);if(selId===id)selId=null;for(const k of [...prevPos.keys()])if(Math.floor(k/8)===id)prevPos.delete(k);save();buildLabel();renderCards()}
+function duplicate(id){const l=leafBy(id);if(!l)return;const c=newLeaf(l.shape,l.x+36,l.y+28,{size:l.size,rot:l.rot,mir:l.mir,mode:l.mode,balls:l.balls,dir:l.dir,voice:l.voice,deg:l.deg,drum:l.drum});
+  state.leaves.push(c);selId=c.id;save();buildLabel();renderCards()}
+
+/* ========================================================================================= drawing */
+const cv=document.getElementById('cv'),g=cv.getContext('2d');let VW=0,VH=0,DPR=1,view={s:1,ox:0,oy:0};
+let paperPat=null,visX0=0,visX1=SHEET_W;
+function makePaper(){ // the bench: a plotting grid, 10 units fine / 100 units major
+  const c=document.createElement('canvas');c.width=c.height=200;const x=c.getContext('2d');
+  x.fillStyle='#050505';x.fillRect(0,0,200,200);
+  x.fillStyle='#121212';for(let i=0;i<200;i+=20){x.fillRect(i,0,1,200);x.fillRect(0,i,200,1)}
+  x.fillStyle='#232323';x.fillRect(0,0,1,200);x.fillRect(0,0,200,1);x.fillRect(100,0,1,200);x.fillRect(0,100,200,1);
+  paperPat=g.createPattern(c,'repeat');
+}
+function resize(){
+  const r=cv.getBoundingClientRect();DPR=Math.min(2,window.devicePixelRatio||1);VW=r.width;VH=r.height;cv.width=Math.round(VW*DPR);cv.height=Math.round(VH*DPR);
+  const m=VW<600?8:22,s=Math.min((VW-2*m)/Math.min(SHEET_W,Math.max(VW<600?600:760,(VW-2*m)/((VH-2*m)/SHEET_H))),(VH-2*m)/SHEET_H);
+  view={s,ox:(VW-SHEET_W*s)/2,oy:Math.max(m,(VH-SHEET_H*s)/2)};
+  visX0=Math.max(0,-view.ox/view.s);visX1=Math.min(SHEET_W,(VW-view.ox)/view.s);
+}
+window.addEventListener('resize',resize);
+// phones: the label is a panel of its own in place of the drawer, so it never covers the sheet
+const NARROW=matchMedia('(max-width:760px)');
+function labelLayout(){
+  const el=document.getElementById('label'),main=document.querySelector('main'),narrow=NARROW.matches;
+  if(narrow&&el.parentNode!==document.body)document.body.insertBefore(el,document.querySelector('aside'));
+  else if(!narrow&&el.parentNode!==main)main.appendChild(el);
+  const sel=narrow&&!el.hidden;
+  if(document.body.classList.contains('sel')!==sel){document.body.classList.toggle('sel',sel);resize()}
+}
+NARROW.addEventListener('change',()=>{labelLayout();resize()});
+function sheetToScreen(x,y){return [view.ox+x*view.s,view.oy+y*view.s]}
+function screenToSheet(x,y){return [(x-view.ox)/view.s,(y-view.oy)/view.s]}
+function setLeafTf(l){const c=Math.cos(l.rot)*l.size,s=Math.sin(l.rot)*l.size,vs=view.s*DPR,m=l.mir?-1:1;g.setTransform(m*c*vs,m*s*vs,-s*vs,c*vs,(view.ox+l.x*view.s)*DPR,(view.oy+l.y*view.s)*DPR)}
+function setSheetTf(){g.setTransform(view.s*DPR,0,0,view.s*DPR,view.ox*DPR,view.oy*DPR)}
+function hexA(h,a){const n=parseInt(h.slice(1),16);return `rgba(${n>>16},${n>>8&255},${n&255},${a})`}
+
+function draw(){
+  requestAnimationFrame(draw);
+  if(!VW)resize();
+  const lat=ctx?(ctx.outputLatency||0)+(ctx.baseLatency||0):0;
+  const vt=ctx?ctx.currentTime-lat:0;
+  const B=ctx&&playing&&vt>ctxAnchor?beatsAt(vt):beatAnchor;
+  // struck leaves glow
+  const glow=new Map();
+  if(ctx)for(const e of events){if(e.t>vt)continue;const age=vt-e.t;if(age>.6)continue;if(e.hit)glow.set(e.hit,Math.max(glow.get(e.hit)||0,1-age/.16))}
+  g.setTransform(DPR,0,0,DPR,0,0);g.fillStyle=INK.well;g.fillRect(0,0,VW,VH);
+  setSheetTf();
+  {const x0=Math.max(0,visX0),w=Math.min(SHEET_W,visX1)-x0;g.fillStyle=INK.recess;g.fillRect(x0,0,w,SHEET_H);g.strokeStyle=INK.hairline;g.lineWidth=1/view.s;g.strokeRect(x0,0,w,SHEET_H)}
+  // leaves
+  for(const l of state.leaves){
+    const s=shapeBy(l.shape),v=VOICES[l.voice];setLeafTf(l);
+    const lw=1/(l.size*view.s);
+    const gl=glow.get(l.id)||0;
+    g.fillStyle=hexA(v.col,.07+.33*Math.max(0,gl));g.fill(s.p2);
+    // veins + stem
+    g.strokeStyle=hexA(v.col,.4);g.lineWidth=1*lw;g.beginPath();
+    const b=s.base;g.moveTo(b[0],b[1]);g.lineTo(b[0]+s.pet[0]*.1,b[1]+s.pet[1]*.1);
+    for(const i of s.tips){g.moveTo(b[0],b[1]);const tx=s.flat[2*i],ty=s.flat[2*i+1];g.quadraticCurveTo((b[0]+tx)/2+(ty-b[1])*.04,(b[1]+ty)/2-(tx-b[0])*.04,b[0]+(tx-b[0])*.9,b[1]+(ty-b[1])*.9)}
+    g.stroke();
+    g.strokeStyle=v.col;g.lineWidth=(1.4+1.6*Math.max(0,gl))*lw;g.lineJoin='round';g.stroke(s.p2);
+  }
+  // balls
+  setSheetTf();
+  const spb=state.bpm/60;
+  for(const l of state.leaves){
+    const s=shapeBy(l.shape),v=VOICES[l.voice];
+    for(let k=0;k<l.balls;k++){
+      for(let j=5;j>=1;j--){ballWorld(l,s,k,B-j*.022*spb,BW);g.fillStyle=hexA(v.col,.14*(6-j)/5);g.beginPath();g.arc(BW[0],BW[1],BALL_R*(1-j*.1),0,TAU);g.fill()}
+      ballWorld(l,s,k,B,BW);
+      g.fillStyle=v.col;g.beginPath();g.arc(BW[0],BW[1],BALL_R,0,TAU);g.fill();
+      g.fillStyle=INK.recess;g.beginPath();g.arc(BW[0],BW[1],BALL_R-3.5,0,TAU);g.fill();
+    }
+  }
+  // flashes
+  if(ctx){
+    for(const e of events){
+      if(e.t>vt)continue;const age=vt-e.t;if(age>.55)continue;const q=age/.55,a=1-q;
+      const L=leafBy(e.hit||e.a);const col=L?VOICES[L.voice].col:INK.print;
+      g.strokeStyle=hexA(col,a);g.lineWidth=2.2*(1-q*.6);g.beginPath();g.arc(e.x,e.y,6+q*26,0,TAU);g.stroke();
+      if(e.kind==='c'){const L2=leafBy(e.b);g.strokeStyle=hexA(col,a);g.beginPath();g.arc(e.x,e.y,3+q*15,0,TAU);g.stroke()}
+      else{g.strokeStyle=hexA(col,a*.6);g.lineWidth=1.3;g.beginPath();for(let r=0;r<6;r++){const an=r/6*TAU+.3,r0=8+q*10,r1=r0+5+(1-q)*4;g.moveTo(e.x+Math.cos(an)*r0,e.y+Math.sin(an)*r0);g.lineTo(e.x+Math.cos(an)*r1,e.y+Math.sin(an)*r1)}g.stroke()}
+    }
+    events=events.filter(e=>e.t>vt-.6||e.t>vt);
+  }
+  // selection
+  const sl=leafBy(selId);
+  if(sl){
+    const s=shapeBy(sl.shape);setLeafTf(sl);const lw=1/(sl.size*view.s);
+    g.setLineDash([4*lw,4*lw]);g.strokeStyle=INK.print;g.lineWidth=lw;g.strokeRect(-.53,-.53,1.06,1.06);g.setLineDash([]);
+    g.beginPath();g.moveTo(0,-.53);g.lineTo(0,-.53-HANDLE_ROT);g.stroke();
+    setSheetTf();
+    const [rx,ry]=toWorld(sl,0,-.53-HANDLE_ROT),[qx,qy]=toWorld(sl,.53,.53);const hr=6/view.s;
+    g.fillStyle=INK.well;g.strokeStyle=INK.print;g.lineWidth=1.5/view.s;
+    g.beginPath();g.arc(rx,ry,hr,0,TAU);g.fill();g.stroke();
+    g.fillRect(qx-hr,qy-hr,hr*2,hr*2);g.strokeRect(qx-hr,qy-hr,hr*2,hr*2);
+  }
+}
+const HANDLE_ROT=.12;
+
+/* ========================================================================================= pointer */
+let drag=null;const ptrs=new Map();
+function pointSheet(ev){const r=cv.getBoundingClientRect();return screenToSheet(ev.clientX-r.left,ev.clientY-r.top)}
+function inside(l,x,y){const s=shapeBy(l.shape);toLocal(l,x,y,LA);if(Math.abs(LA[0])>.6||Math.abs(LA[1])>.6)return false;
+  g.setTransform(1,0,0,1,0,0);return g.isPointInPath(s.p2,LA[0],LA[1],'evenodd')||g.isPointInPath(s.p2,LA[0],LA[1],'nonzero')}
+function leafAt(x,y){for(let i=state.leaves.length-1;i>=0;i--)if(inside(state.leaves[i],x,y))return state.leaves[i];return null}
+function handleAt(x,y,touch){const l=leafBy(selId);if(!l)return null;const hr=(touch?24:11)/view.s;
+  const [rx,ry]=toWorld(l,0,-.53-HANDLE_ROT),[qx,qy]=toWorld(l,.53,.53);
+  if(Math.hypot(x-rx,y-ry)<hr)return 'rot';if(Math.hypot(x-qx,y-qy)<hr)return 'scale';return null}
+function startPinch(){
+  const l=leafBy(drag?drag.id:selId);if(!l||ptrs.size<2)return;const [a,b]=[...ptrs.values()];
+  drag={mode:'pinch',id:l.id,d0:Math.max(1,Math.hypot(b[0]-a[0],b[1]-a[1])),a0:Math.atan2(b[1]-a[1],b[0]-a[0]),mx:(a[0]+b[0])/2,my:(a[1]+b[1])/2,size0:l.size,rot0:l.rot,x0:l.x,y0:l.y};
+}
+cv.addEventListener('pointerdown',ev=>{
+  const [x,y]=pointSheet(ev);ptrs.set(ev.pointerId,[x,y]);try{cv.setPointerCapture(ev.pointerId)}catch(e){}
+  if(ptrs.size===2){startPinch();return}
+  if(ptrs.size>2)return;
+  const h=handleAt(x,y,ev.pointerType==='touch');
+  if(h){drag={mode:h,id:selId};return}
+  const l=leafAt(x,y);
+  if(l){selId=l.id;state.leaves.splice(state.leaves.indexOf(l),1);state.leaves.push(l);drag={mode:'move',id:l.id,ox:x-l.x,oy:y-l.y}}
+  else{selId=null;drag=null}
+  buildLabel();
+});
+cv.addEventListener('pointermove',ev=>{
+  const [x,y]=pointSheet(ev);if(ptrs.has(ev.pointerId))ptrs.set(ev.pointerId,[x,y]);
+  if(!drag){if(ev.pointerType==='mouse'){const h=handleAt(x,y);cv.style.cursor=h==='rot'?'alias':h==='scale'?'nwse-resize':leafAt(x,y)?'grab':'default'}return}
+  const l=leafBy(drag.id);if(!l)return;
+  if(drag.mode==='pinch'){if(ptrs.size<2)return;const [a,b]=[...ptrs.values()];
+    const d=Math.hypot(b[0]-a[0],b[1]-a[1]),an=Math.atan2(b[1]-a[1],b[0]-a[0]);
+    keepPhase(l,()=>{l.size=clamp(drag.size0*d/drag.d0,50,760)});l.rot=drag.rot0+angDiff(an,drag.a0);
+    l.x=clamp(drag.x0+(a[0]+b[0])/2-drag.mx,visX0,visX1);l.y=clamp(drag.y0+(a[1]+b[1])/2-drag.my,0,SHEET_H);buildLabel(true)}
+  else if(drag.mode==='move'){l.x=clamp(x-drag.ox,visX0,visX1);l.y=clamp(y-drag.oy,0,SHEET_H);l.ver++;cv.style.cursor='grabbing'}
+  else if(drag.mode==='rot'){let a=Math.atan2(y-l.y,x-l.x)+Math.PI/2;if(ev.shiftKey)a=Math.round(a/(Math.PI/12))*Math.PI/12;l.rot=a;l.ver++}
+  else if(drag.mode==='scale'){const d=Math.hypot(x-l.x,y-l.y)/Math.hypot(.53,.53);keepPhase(l,()=>{l.size=clamp(d,50,760)});buildLabel(true)}
+});
+const endDrag=ev=>{ptrs.delete(ev.pointerId);if(drag&&(drag.mode!=='pinch'||ptrs.size<2)){drag=null;save()}};
+cv.addEventListener('pointerup',endDrag);cv.addEventListener('pointercancel',endDrag);
+cv.addEventListener('wheel',ev=>{
+  const [x,y]=pointSheet(ev);const l=leafAt(x,y)||leafBy(selId);if(!l)return;ev.preventDefault();
+  if(ev.shiftKey||ev.altKey){l.rot+=(ev.deltaY||ev.deltaX)*.004;l.ver++}
+  else keepPhase(l,()=>{l.size=clamp(l.size*Math.exp(-ev.deltaY*.0015),50,760)});
+  buildLabel(true);save();
+},{passive:false});
+window.addEventListener('keydown',ev=>{
+  if(ev.target.tagName==='INPUT')return;
+  if(ev.code==='Space'){ev.preventDefault();playing?pause():play()}
+  else if((ev.key==='Delete'||ev.key==='Backspace')&&selId){ev.preventDefault();removeLeaf(selId)}
+  else if(ev.key==='d'&&selId)duplicate(selId);
+  else if((ev.key==='h'||ev.key==='v')&&selId){const l=leafBy(selId);if(l){flipLeaf(l,ev.key==='v');save()}}
+  else if(ev.key==='Escape'){selId=null;buildLabel();document.getElementById('sources').hidden=true}
+});
+
+/* ========================================================================================= DOM: header, gallery, label */
+const $=id=>document.getElementById(id);
+function updateHeader(){
+  $('play').innerHTML=playing?'&#10074;&#10074;':'&#9654;';$('play').classList.toggle('on',playing);
+  $('tempo').value=state.bpm;$('bpm').textContent=state.bpm;
+  for(const b of $('scales').children)b.classList.toggle('on',b.dataset.k===state.scale);
+  for(const b of $('hits').querySelectorAll('button'))b.classList.toggle('on',b.dataset.k===state.hits);
+  const sh=$('sheets');sh.innerHTML='';
+  const R=['I','II','III','IV','V','VI','VII','VIII','IX','X','XI','XII'];
+  sheets.forEach((s,i)=>{const b=document.createElement('button');b.innerHTML=R[i]+'<span class="x">×</span>';b.title=`${s.n} specimens · ${s.bpm} bpm`;
+    b.onclick=ev=>{if(ev.target.classList.contains('x')){sheets.splice(i,1);storeSheets();updateHeader();return}restore(JSON.parse(JSON.stringify(s.snap)));save();buildLabel();updateHeader();renderCards()};sh.appendChild(b)});
+  $('save').disabled=!state.leaves.length;
+  $('kit').value=state.kit;
+}
+function buildHeader(){
+  for(const s of SCALES){const b=document.createElement('button');b.textContent=s.name;b.dataset.k=s.key;b.onclick=()=>{state.scale=s.key;save();updateHeader();buildLabel()};$('scales').appendChild(b)}
+  for(const b of $('hits').querySelectorAll('button'))b.onclick=()=>{state.hits=b.dataset.k;save();updateHeader()};
+  $('play').onclick=()=>playing?pause():play();
+  $('restart').onclick=restart;
+  $('tempo').oninput=e=>{setTempo(+e.target.value);$('bpm').textContent=state.bpm;buildLabel(true)};
+  $('scatter').onclick=()=>{scatter((state.seed*7919+13)%10000||1)};
+  $('out').onchange=async e=>{const v=e.target.value;if(v==='\u0001'){await connectMidi();return}
+    OUT=v;try{localStorage.setItem('herbier.out',OUT)}catch(e){}
+    if(!OUT&&midiAcc)for(const o of midiAcc.outputs.values())for(const c of [...VOICES.keys(),...KITS.map(k=>k.ch)])try{o.send([0xB0|c,123,0])}catch(e){}};
+  renderOut();
+  $('kit').innerHTML='<option value="">no kit</option>'+KITS.map(k=>`<option value="${k.key}">${k.name}</option>`).join('');
+  $('kit').onchange=e=>{state.kit=e.target.value;save();updateHeader();buildLabel()};
+  // a port chosen before: reconnect without asking when the browser already allows MIDI
+  if(OUT&&navigator.permissions)navigator.permissions.query({name:'midi'}).then(p=>{if(p.state==='granted')connectMidi()}).catch(()=>{});
+  $('clear').onclick=()=>{state.leaves=[];selId=null;prevPos.clear();save();buildLabel();updateHeader();renderCards()};
+  $('save').onclick=()=>{if(!state.leaves.length)return;if(sheets.length<12){sheets.push({at:Date.now(),n:state.leaves.length,bpm:state.bpm,snap:snapshot()});storeSheets();updateHeader()}shareSheet()};
+  $('srcbtn').onclick=()=>{$('sources').hidden=false};
+  $('sources').onclick=e=>{if(e.target.id==='sources'||e.target.dataset.close)$('sources').hidden=true};
+}
+let curTab='all';
+function buildTabs(){const t=$('tabs');t.innerHTML='';for(const [k,n] of CATS){if(k==='found'&&!SHAPES.some(s=>s.cat==='found'))continue;
+  const b=document.createElement('button');b.textContent=n;b.classList.toggle('on',k===curTab);b.onclick=()=>{curTab=k;buildTabs();renderCards()};t.appendChild(b)}}
+function renderCards(){
+  const box=$('cards');box.innerHTML='';const used=new Map();for(const l of state.leaves)used.set(l.shape,(used.get(l.shape)||0)+1);
+  for(const s of SHAPES){if(HIDDEN.has(s.key)||(curTab!=='all'&&s.cat!==curTab))continue;
+    const ci=CATS.findIndex(c=>c[0]===s.cat),col=VOICES[(ci+s.h%3)%VOICES.length].col;
+    const d=document.createElement('div');d.className='card';d.title=s.latin?`${s.name} — ${s.latin}`:s.name;
+    d.innerHTML=`<span class="no">${String(s.no).padStart(2,'0')}</span>${s.cat==='found'?'<span class="cc">'+(s.src.licence==='CC0'?'cc0':'pd')+'</span>':''}`+
+      `<svg viewBox="-.58 -.58 1.16 1.16"><path d="${s.path}" fill="none" stroke="#ddd5c4" stroke-width=".014" stroke-linejoin="round"/></svg>`+
+      `<div class="nm">${s.name}</div>${used.get(s.key)?'<span class="use">×'+used.get(s.key)+'</span>':''}`;
+    d.onclick=()=>addShape(s.key);box.appendChild(d)}
+}
+function buildLabel(soft){
+  const el=$('label'),l=leafBy(selId);if(!l){el.hidden=true;labelLayout();return}
+  const s=shapeBy(l.shape);
+  if(soft&&el.dataset.id==String(l.id)){el.querySelector('.per').textContent=loopBeats(l).toFixed(2)+' beats';return}
+  el.hidden=false;el.dataset.id=l.id;labelLayout();
+  const modes=['free',1,2,3,4,5,6,7,8].map(m=>`<button data-f="mode" data-v="${m}" class="${l.mode===m?'on':''}">${m==='free'?'free':m}</button>`).join('');
+  const balls=[1,2,3,4].map(n=>`<button data-f="balls" data-v="${n}" class="${l.balls===n?'on':''}">${n}</button>`).join('');
+  const dirs=`<button data-f="dir" data-v="1" class="${l.dir===1?'on':''}" title="anticlockwise">&#8634;</button><button data-f="dir" data-v="-1" class="${l.dir===-1?'on':''}" title="clockwise">&#8635;</button>`;
+  const kit=kitOf(),ds=kit?[`<button class="${l.drum<0?'on':''}" data-f="drum" data-v="-1" title="its voice">–</button>`,...kit.drums.map((d,i)=>`<button class="${l.drum===i?'on':''}" data-f="drum" data-v="${i}" title="${d.name}">${d.k}</button>`)].join(''):'';
+  const vs=VOICES.map((v,i)=>`<button class="${l.voice===i?'on':''}" data-f="voice" data-v="${i}"><i class="vc" style="background:${v.col}"></i>${v.name}</button>`).join('');
+  el.innerHTML=`<div class="tt">${s.name}</div><div class="lat">${s.latin||''}</div>
+  <div class="row"><span class="k">loop</span><div class="chips">${modes}</div></div>
+  <div class="row"><span class="k">pulses</span><div class="chips">${balls}</div><span class="k" style="margin-left:12px">turn</span><div class="chips">${dirs}</div></div>
+  <div class="row"><span class="k">voice</span><div class="chips">${vs}</div></div>
+  ${kit?`<div class="row"><span class="k">drum</span><div class="chips">${ds}</div></div>`:''}
+  <div class="row"><span class="k">note</span><div class="chips"><button data-a="dn">&#9666;</button><span class="num nt">${noteName(midiOf(l))}</span><button data-a="up">&#9656;</button></div><span class="num per">${loopBeats(l).toFixed(2)} beats</span></div>
+  <div class="row end"><span class="k">flip</span><div class="chips"><button data-a="fh" title="flip left to right (H)">&#8596;</button><button data-a="fv" title="flip top to bottom (V)">&#8597;</button></div><span class="sp"></span><button data-a="dup">duplicate</button><button data-a="del">remove</button><button class="done" data-a="done">done</button></div>`;
+  el.onclick=ev=>{
+    const b=ev.target.closest('button');if(!b)return;if(b.dataset.a==='done'){selId=null;buildLabel();return}const L=leafBy(selId);if(!L)return;
+    const f=b.dataset.f,v=b.dataset.v,a=b.dataset.a;
+    if(f==='mode'){if(v==='free')keepPhase(L,()=>{L.mode='free'});else{L.mode=+v;L.u0=0;L.ver++}}
+    else if(f==='balls'){L.balls=+v;L.ver++}
+    else if(f==='dir')keepPhase(L,()=>{L.dir=+v});
+    else if(f==='voice')L.voice=+v;
+    else if(f==='drum')L.drum=+v;
+    else if(a==='up')L.deg++;else if(a==='dn')L.deg--;
+    else if(a==='fh'||a==='fv'){flipLeaf(L,a==='fv');save();return}
+    else if(a==='dup'){duplicate(L.id);return}else if(a==='del'){removeLeaf(L.id);return}
+    if(a==='up'||a==='dn'){if(ctx)playLeaf(L,ctx.currentTime+.01,.5,0)}
+    if(f==='voice'||f==='drum'){if(!ctx)initAudio();ctx.resume();playLeaf(L,ctx.currentTime+.01,.5,0)}
+    save();buildLabel();
+  };
+}
+function buildSources(){
+  const found=SHAPES.filter(s=>s.cat==='found');
+  const rows=found.map(s=>`<tr><td class="l">${s.src.licence}</td><td><a href="${s.src.page}" target="_blank" rel="noopener">${s.src.title}</a></td><td>${s.src.author}</td></tr>`).join('');
+  $('srcpane').innerHTML=`<h2>sources <button data-close="1">close</button></h2>
+  <p>Found outlines come from Wikimedia Commons files released as CC0 or into the public domain; each row links to its file page. The other ${SHAPES.filter(s=>s.cat!=="found"&&!HIDDEN.has(s.key)).length} leaves are drawn parametrically in this page.</p>
+  <table>${rows}</table>`;
+}
+
+/* ========================================================================================= inside the plugin
+   The plugin plays the sheet itself: its C++ engine (melt_plugins/herbarium/Engine.cpp, a port of the
+   scheduler above, cross-checked against it) runs on the host's clock, one MIDI lane per voice (pluck =
+   1 ... skin = 6), a leaf with a kit drum on the drums lane (channel 10). This page is its window: it
+   edits the sheet and sends it to the plugin (packed, as saved), and draws. The host's ticks move the
+   pulses here too, for the picture only (the scheduler runs, its notes go nowhere). Previews while
+   stopped (picking a drum, ...) go to the plugin to play. ctx becomes a clock only (performance.now). */
+if(PLUGIN){
+  const toHost=o=>{try{window.__JUCE__.backend.emitEvent('herbarium',o)}catch(e){}};
+  document.body.classList.add('plugin');
+  ctx={get currentTime(){return performance.now()/1000},outputLatency:0,baseLatency:0,resume(){}};
+  initAudio=()=>{};
+  // only previews make sound here (while stopped); playing, the plugin's engine plays every hit itself
+  let q=[];const flush=()=>{if(q.length)toHost({type:'preview',ev:q});q=[]};
+  playVoice=(vi,m,t,gain)=>{if(playing)return;if(!q.length)queueMicrotask(flush);
+    q.push([-1,vi,m,clamp(Math.round(gain/.55*112),1,127),.25])};
+  // a drum: the drums lane (7th, channel 10): its tune CC, then its note
+  playDrum=(d,l,t,gain)=>{if(playing)return true;if(!q.length)queueMicrotask(flush);
+    if(d.tune!=null)q.push([-1,VOICES.length,d.tune,tuneOf(l),0,1]);
+    q.push([-1,VOICES.length,d.n,clamp(Math.round(gain/.55*112),1,127),.25]);return true};
+  play=pause=restart=()=>{};
+  // the plugin plays the packed sheet (whole units, rotation and phase to 1/1000): snap the leaves to it
+  // (when no drag is going on), so the pulses drawn here are the ones heard
+  const snapToPack=t=>{if(drag)return;const sn=unpackSheet(t);if(!sn||sn.leaves.length!==state.leaves.length)return;
+    sn.leaves.forEach((p,i)=>{const l=state.leaves[i];l.x=p.x;l.y=p.y;l.size=p.size;l.rot=p.rot;l.u0=p.u0})};
+  // the text goes at once; the snap waits for a quiet 250 ms, or it would undo small wheel steps
+  let sent=null,snapT=0;const sendState=()=>{const t=packSheet();clearTimeout(snapT);snapT=setTimeout(()=>snapToPack(packSheet()),250);if(t!==sent){sent=t;toHost({type:'state',text:t})}};
+  // at once, not debounced: the host saves the plugin's copy, which must never lag an edit (sendState skips repeats)
+  save=()=>{clearTimeout(saveT);sendState()};saveNow=sendState;
+  const onTick=o=>{
+    const T=performance.now()/1000;
+    if(Math.abs(o.bpm-state.bpm)>1e-3){const B=beatsAt(T);state.bpm=o.bpm;beatAnchor=B;ctxAnchor=T;$('bpm').textContent=Math.round(o.bpm)}
+    if(!o.playing){if(playing){playing=false;events=[];updateHeader()}beatAnchor=o.ppq;prevPos.clear();contacts.clear();return}
+    if(!playing){playing=true;beatAnchor=o.ppq;ctxAnchor=T;schedT=T;prevPos.clear();contacts.clear();updateHeader()}
+    else{const err=o.ppq-beatsAt(T);
+      if(Math.abs(err)>.5){beatAnchor=o.ppq;ctxAnchor=T;schedT=T;prevPos.clear();contacts.clear();events=[]}   // a jump (loop, scrub)
+      else if(Math.abs(err)>.02){beatAnchor=o.ppq;ctxAnchor=T}}                                            // drift
+    schedule();
+  };
+  window.__JUCE__.backend.addEventListener('herbarium',o=>{
+    if(o.type==='tick')onTick(o);
+    else if(o.type==='state'){
+      if(!o.text){sendState();return}   // nothing saved yet: the host keeps this sheet
+      let sn=null;try{sn=unpackSheet(o.text)}catch(e){}
+      if(sn&&restore(sn)){sent=o.text;updateHeader();renderCards();buildLabel()}}
+  });
+  document.addEventListener('herbier:ready',()=>toHost({type:'ready'}),{once:true});
+}
+
+/* ========================================================================================= boot */
+function boot(){
+  buildLibrary();buildHeader();buildTabs();loadSheets();buildSources();
+  let restored=false;try{restored=restore(JSON.parse(localStorage.getItem(LS_CUR)||'null'))}catch(e){}
+  if(!restored||!state.leaves.length)stacked();
+  updateHeader();renderCards();buildLabel();resize();requestAnimationFrame(draw);
+  window.herbierReady=true;document.dispatchEvent(new Event('herbier:ready'));
+  openHash();
+}
+// after the first paint, so the loading leaf shows while the library is built
+// (the timer covers background tabs, where animation frames don't run)
+{let booted=false;const go=()=>{if(!booted){booted=true;boot()}};requestAnimationFrame(()=>setTimeout(go,0));setTimeout(go,120)}
+</script>
+<script>
+'use strict';
+/* =========================================================================================
+   Guide: a walk-through on the first visit (and from the "guide" button). A spotlight on
+   what to touch next plus a card that says why. Steps with `until` move on by themselves
+   once it holds (checked every frame); every step also has Next. Nothing here changes how
+   the toy works; it only reads its state.
+   ========================================================================================= */
+(()=>{
+  const DONE_KEY='herbier.guide.done';
+  const sel=()=>leafBy(selId);
+  const ensureSel=()=>{if(!sel()&&state.leaves.length){selId=state.leaves[state.leaves.length-1].id;buildLabel()}};
+  // a leaf / handle on the sheet as a screen rectangle (page pixels)
+  const cvRect=()=>cv.getBoundingClientRect();
+  function sheetBox(pts,pad){const r=cvRect();let x0=Infinity,y0=Infinity,x1=-Infinity,y1=-Infinity;
+    for(const [x,y] of pts){const [sx,sy]=sheetToScreen(x,y);x0=Math.min(x0,sx);y0=Math.min(y0,sy);x1=Math.max(x1,sx);y1=Math.max(y1,sy)}
+    return {left:r.left+x0-pad,top:r.top+y0-pad,width:x1-x0+2*pad,height:y1-y0+2*pad}}
+  const leafRect=l=>sheetBox([[-.53,-.53],[.53,-.53],[.53,.53],[-.53,.53]].map(([x,y])=>toWorld(l,x,y)),6);
+  const handleRect=(l,x,y)=>sheetBox([toWorld(l,x,y)],16);
+  const elRect=(...qs)=>{const rs=qs.map(q=>document.querySelector(q)).filter(e=>e&&e.offsetParent!==null).map(e=>e.getBoundingClientRect());
+    if(!rs.length)return null;const l=Math.min(...rs.map(r=>r.left)),t=Math.min(...rs.map(r=>r.top));
+    return {left:l-4,top:t-4,width:Math.max(...rs.map(r=>r.right))-l+8,height:Math.max(...rs.map(r=>r.bottom))-t+8}};
+  const rowRect=k=>{const rows=[...document.querySelectorAll('#label .row')].filter(r=>k.some(w=>r.textContent.trim().startsWith(w)));
+    if(!rows.length)return null;const rs=rows.map(e=>e.getBoundingClientRect()),l=Math.min(...rs.map(r=>r.left)),t=Math.min(...rs.map(r=>r.top));
+    return {left:l-6,top:t-4,width:Math.max(...rs.map(r=>r.right))-l+12,height:Math.max(...rs.map(r=>r.bottom))-t+8}};
+  let mark={};
+  // the text of these steps is edited in guide_text.md (*word* = emphasis); keep the two in step
+  const STEPS=[
+    {title:'herbarium',text:'Rhythms and melodies from nature\'s shapes. Every leaf becomes a pulse waiting to be played. When the pulses cross paths with another shape or pulse, a sound is played. Overlapping leaves make complex compositions.'},
+    {rect:()=>elRect('#play'),title:'Play',text:'Start the sheet with this button or the space bar.',until:()=>playing},
+    {rect:()=>elRect('#cv'),title:'Listen',text:'When a leaf is hit, it lights up and sounds a note in its own voice, set per leaf. When two pulses meet, both notes are played.'},
+    {rect:()=>elRect('#cards'),title:'The drawer',text:'Leaves: drawn shapes and outlines found on Wikimedia Commons, sorted by the tabs above. Pick any leaf to lay it on the sheet.',
+      enter:()=>{mark.n=state.leaves.length},until:()=>state.leaves.length>mark.n},
+    {rect:()=>{ensureSel();const l=sel();return l?leafRect(l):null},title:'Move it',text:'Drag the leaf over the others. Where edges overlap, pulses cross them, and that is where the hits come from.',
+      enter:()=>{ensureSel();const l=sel();mark.id=l&&l.id;mark.x=l&&l.x;mark.y=l&&l.y},until:()=>{const l=leafBy(mark.id);return l&&Math.hypot(l.x-mark.x,l.y-mark.y)>40}},
+    {rect:()=>{ensureSel();const l=sel();return l?sheetBox([[-.53,-.53],[.53,-.53],[.53,.53],[-.53,.53],[0,-.53-HANDLE_ROT]].map(([x,y])=>toWorld(l,x,y)),18):null},title:'Resize, flip, or rotate',text:'Resize, flip, rotate, or move the leaves to your liking.'},
+    {rect:()=>{ensureSel();return rowRect(['loop','pulses'])},onLabel:true,title:'Loop and pulses',text:'Each pulse can run in *fixed mode*, where the number of full circuits around the leaf is fixed to between 1 and 8 per bar, or *free mode*, which is not fixed to the rhythm of the overall piece. Use interesting combinations of numbers (3 and 4, for example) to explore polyrhythms, or free mode to keep it wild.'},
+    {rect:()=>{ensureSel();return rowRect(['voice','note'])},onLabel:true,title:'Voice and note',text:'Each leaf has a voice: pluck, marimba, bell, wood, glass, or skin. The arrow moves the leaf’s note up and down the scale. A leaf plays its voice and note whenever something crosses its edge.'},
+    {rect:()=>elRect('#tempo','#bpm','#scales','#hits'),title:'Tempo, scale, hits',text:'Tempo speeds every pulse up together. The scale sets which notes the leaves can play. Choose between *All*, which sounds whenever a pulse crosses another line or pulse, or *Meetings*, which only sounds when two pulses meet.'},
+    {rect:()=>elRect('#save','#sheets','#clear'),title:'Keep your sheets',text:'The sheet you are working on saves itself. Keep stores a copy under a numeral and copies a link to the sheet that you can share; click a numeral to bring it back. Clear empties the sheet.'},
+    {rect:()=>elRect('#guide','#srcbtn'),title:'Explore and Enjoy',text:'Guide opens this walk-through again, and sources lists where the found leaves come from.'},
+  ];
+  const spot=document.createElement('div'),card=document.createElement('div');spot.id='tut-spot';card.id='tut-card';
+  spot.hidden=card.hidden=true;document.body.append(spot,card);
+  let i=-1,raf=0;
+  function show(n){
+    if(n<0)n=0;if(n>=STEPS.length)return finish();
+    i=n;const s=STEPS[i];mark={};if(s.enter)s.enter();
+    card.innerHTML=`<div class="hd"><span class="k">guide</span><span class="num">${i+1} / ${STEPS.length}</span></div>
+      <div class="tt">${s.title}</div><p>${s.text.replace(/\*([^*]+)\*/g,'<em>$1</em>')}</p>
+      <div class="row end"><button data-t="close">close</button><span class="sp"></span>${i?'<button data-t="back">back</button>':''}<button data-t="next" class="on">${i===STEPS.length-1?'done':'next'}</button></div>`;
+    spot.hidden=card.hidden=false;place();
+    cancelAnimationFrame(raf);raf=requestAnimationFrame(loop);
+  }
+  function place(){
+    const s=STEPS[i];const r=s.rect?s.rect():null;const vw=innerWidth,vh=innerHeight;
+    if(r){spot.classList.remove('none');Object.assign(spot.style,{left:r.left+'px',top:r.top+'px',width:r.width+'px',height:r.height+'px'})}
+    else{spot.classList.add('none');Object.assign(spot.style,{left:vw/2+'px',top:vh/2+'px',width:'0px',height:'0px'})}
+    const cw=card.offsetWidth,ch=card.offsetHeight,m=14;let x,y;
+    if(!r){x=(vw-cw)/2;y=(vh-ch)/2}
+    else{
+      const opts=[[r.left,r.top+r.height+m],[r.left,r.top-ch-m],[r.left+r.width+m,r.top],[r.left-cw-m,r.top]];
+      const fits=([a,b])=>b>=8&&b+ch<=vh-8&&a+cw<=vw-8+cw&&a>=-cw;
+      // big targets (the sheet, the drawer): sit inside them, away from the leaves
+      if(r.width*r.height>vw*vh*.25){x=r.left+r.width-cw-24;y=r.top+24}
+      else{
+        // keep clear of the specimen label unless it is what we point at
+        const lab=document.getElementById('label'),lr=!lab.hidden&&!s.onLabel?lab.getBoundingClientRect():null;
+        const free=([a,b])=>!lr||a+cw<=lr.left||a>=lr.right||b+ch<=lr.top||b>=lr.bottom;
+        const inView=([a,b])=>b>=8&&b+ch<=vh-8&&a>=8&&a+cw<=vw-8;
+        [x,y]=opts.find(o=>inView(o)&&free(o))||opts.find(inView)||opts.find(fits)||opts[0]}
+    }
+    card.style.left=clamp(x,8,vw-cw-8)+'px';card.style.top=clamp(y,8,vh-ch-8)+'px';
+  }
+  function loop(){
+    if(i<0)return;const s=STEPS[i];
+    if(s.until&&s.until()){const n=i+1;setTimeout(()=>{if(i===n-1)show(n)},450);s.until=null;STEPS[i]._was=true}
+    place();raf=requestAnimationFrame(loop);
+  }
+  // `until` is cleared once met so going back doesn't skip forward again; keep the original
+  STEPS.forEach(s=>{s._until=s.until});
+  function reset(){STEPS.forEach(s=>{s.until=s._until})}
+  function finish(){i=-1;spot.hidden=card.hidden=true;cancelAnimationFrame(raf);try{localStorage.setItem(DONE_KEY,'1')}catch(e){}}
+  card.addEventListener('click',ev=>{const b=ev.target.closest('button');if(!b)return;const t=b.dataset.t;
+    if(t==='next')show(i+1);else if(t==='back'){reset();show(i-1)}else if(t==='close')finish()});
+  window.addEventListener('keydown',ev=>{if(i>=0&&ev.key==='Escape')finish()},true);
+  window.addEventListener('resize',()=>{if(i>=0)place()});
+  window.herbierGuide=()=>{reset();show(0)};
+  document.getElementById('guide').onclick=()=>window.herbierGuide();
+  let done=false;try{done=!!localStorage.getItem(DONE_KEY)}catch(e){}
+  const start=()=>setTimeout(()=>window.herbierGuide(),350);
+  if(!done){if(window.herbierReady)start();else document.addEventListener('herbier:ready',start,{once:true})}
+})();
+</script>
+</body>
+</html>

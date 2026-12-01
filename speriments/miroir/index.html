@@ -1,0 +1,711 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>miroir</title>
+<link rel="stylesheet" href="../style.css">
+<script src="../lanes.js" defer></script>
+<style>
+.place { position: relative; display: flex; align-items: baseline; gap: 10px; }
+.place input { width: 15em; font-size: 18px; }
+.res { position: absolute; left: 0; top: 100%; z-index: 5; background: var(--chassis); border: 1px solid var(--hairline-strong); border-radius: 6px; box-shadow: var(--shadow-popover); overflow: hidden; min-width: 22em; }
+.res:empty { display: none; }
+.res button { display: block; width: 100%; text-align: left; background: none; border: 0; border-bottom: 1px solid var(--hairline); border-radius: 0; padding: 7px 10px; cursor: pointer; }
+.res button:last-child { border-bottom: 0; }
+.res button:hover { background: var(--mark); }
+.res span { color: var(--soft); margin-left: 8px; font-size: 13px; }
+.cond { color: var(--soft); }
+
+/* inputs */
+.in { display: grid; grid-template-columns: 22px 1fr; column-gap: 8px; padding: 7px 0 9px; border-top: 1px solid var(--hairline); }
+.in:first-of-type { border-top: 0; }
+.in .fp { grid-row: 1 / 3; width: 18px; height: 18px; margin-top: 3px; border: 1px solid var(--well); border-radius: 4px; background: var(--recess); cursor: pointer; padding: 0; }
+.in .fp.on { background: var(--focus); border-color: var(--focus); }
+.in .t { display: flex; justify-content: space-between; gap: 10px; }
+.in .v { color: var(--soft); text-align: right; }
+.in .bar { margin-top: 6px; }
+
+/* composition */
+.comp { border-bottom: 1px solid var(--hairline); padding-bottom: 18px; margin-bottom: 22px; }
+.comp .key { font-size: 28px; font-weight: 300; line-height: 1.2; }
+.comp .key span { font-weight: 400; font-size: 17px; margin-left: 10px; color: var(--print-dim); }
+.chords { display: flex; gap: 6px; margin: 12px 0 10px; }
+.chords div { flex: 1; text-align: center; background: var(--recess); border: 1px solid var(--well); border-radius: 5px; padding: 6px 0; font-size: 17px; color: var(--print-dim); }
+.chords div.on { background: var(--focus); border-color: var(--focus); color: var(--on-focus); }
+.fpcode { font-family: var(--mono); font-size: 12px; color: var(--print-dim); }
+.next { margin-top: 8px; }
+
+/* patches */
+.patch { padding: 9px 0 11px; border-top: 1px solid var(--hairline); }
+.patch .r1 { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 8px; }
+.patch .arrow { color: var(--soft); }
+.patch .rng { margin-left: auto; white-space: nowrap; }
+.patch .bar { margin-top: 8px; }
+.add { margin-top: 14px; }
+
+/* outputs */
+.dev { padding: 10px 0 14px; border-top: 1px solid var(--hairline); }
+.dev:first-of-type { border-top: 0; padding-top: 0; }
+.dev .dh { display: flex; align-items: baseline; gap: 10px; margin-bottom: 6px; }
+.dev .dh .soft { font-size: 13px; }
+.dev.off .pr { opacity: .3; }
+.pr { display: grid; grid-template-columns: minmax(0,1.3fr) 1fr 2.4em; align-items: center; gap: 10px; font-size: 13px; padding: 2px 0; }
+.pr .n { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pr .n mark { padding: 0 3px; }
+.pr .num { text-align: right; color: var(--soft); font-variant-numeric: tabular-nums; }
+/* inside the plugin the host plays it and the plugin puts out MIDI */
+body.plugin #play, body.plugin #out, body.plugin #out + .ls, body.plugin #here, body.plugin #devs { display: none; }
+body:not(.plugin) #lanes { display: none; }
+/* the plugin's output lanes: one MIDI port each */
+body.plugin .cols { grid-template-columns: 1fr 1.1fr 1.35fr; }
+.lane { padding: 8px 0 10px; border-top: 1px solid var(--hairline); }
+.lane:first-child { border-top: 0; padding-top: 0; }
+.lane .lh { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+.lane .lt { width: 1.1em; }
+.lane .ls { flex: 1; max-width: none; }
+.lane canvas { display: block; width: 100%; height: 50px; background: var(--recess); border-radius: 4px; }
+.lane .lanep { display: grid; grid-template-columns: 1fr 1fr; column-gap: 18px; margin-top: 4px; }
+.lane .lanep .pr { grid-template-columns: minmax(0,1.4fr) 1fr 2em; gap: 6px; font-size: 12px; padding: 1px 0; }
+</style>
+</head>
+<body>
+<div class="top">
+  <span class="name">miroir</span>
+  <div class="place">
+    <input type="text" id="where" autocomplete="off" spellcheck="false" aria-label="Place">
+    <button class="link" id="here">here</button>
+    <div class="res" id="res"></div>
+  </div>
+  <span class="cond" id="cond"></span>
+  <span class="grow"></span>
+  <button class="btn play" id="play">Play</button>
+  <select id="out" aria-label="Output"></select>
+  <button class="btn" id="share">Copy link</button>
+</div>
+<div class="note" id="note"></div>
+<div class="cols">
+  <section class="col"><span class="label">Inputs</span><div id="ins"></div></section>
+  <section class="col"><span class="label">Rules</span>
+    <div class="comp" id="comp"></div>
+    <div id="patches"></div>
+    <button class="btn add" id="add">+ patch</button>
+  </section>
+  <section class="col"><span class="label">Outputs</span><div id="devs"></div><div id="lanes"></div></section>
+</div>
+
+<script>
+"use strict";
+const $=id=>document.getElementById(id);
+const TAU=Math.PI*2;
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+const pick=(arr,r)=>arr[Math.floor(r()*arr.length)];
+function rng(a){return function(){a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
+function fnv(s){let h=0x811c9dc5;for(let i=0;i<s.length;i++){h^=s.charCodeAt(i);h=Math.imul(h,16777619)}return h>>>0}
+const seedFor=(seed,k,salt)=>fnv(seed.toString(16)+':'+k+':'+salt);
+function euclid(n,hits,rot){const a=[];for(let i=0;i<n;i++)a.push(((i*hits)%n)<hits?1:0);rot=((rot%n)+n)%n;return a.slice(n-rot).concat(a.slice(0,n-rot))}
+function shuffle(n,r){const a=[...Array(n).keys()];for(let i=n-1;i>0;i--){const j=Math.floor(r()*(i+1));[a[i],a[j]]=[a[j],a[i]]}return a}
+const hm=m=>{m=Math.floor(m);return Math.floor(m/60)+':'+String(m%60).padStart(2,'0')};
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+
+/* ================= the world ================= */
+const MONTHS_L=['January','February','March','April','May','June','July','August','September','October','November','December'];
+const SEASONS=['Spring','Summer','Autumn','Winter'];
+const MOONS=['New moon','Waxing crescent','First quarter','Waxing gibbous','Full moon','Waning gibbous','Last quarter','Waning crescent'];
+const SUNS=['Night','Astronomical dawn','Nautical dawn','Civil dawn','Daylight','Civil dusk','Nautical dusk','Astronomical dusk'];
+const GLOOM={Clear:0,Cloudy:.5,Fog:.7,Rain:.7,Snow:.8,Storm:1};
+const WET={Rain:1,Snow:1,Storm:1};
+const TEMPB=[['Cold',39],['Cool',64],['Warm',84],['Hot',999]];
+const WIND_B=[['Calm',8],['Breezy',20],['Windy',35],['Gale',999]];
+const HUM_B=[['Dry',35],['Comfortable',65],['Humid',999]];
+const CLOUD_B=[['Clear',20],['Partly cloudy',70],['Overcast',999]];
+const TODB=[['Night',0],['Morning',360],['Afternoon',720],['Evening',1080]];
+const bandOf=(B,v)=>B.findIndex(b=>v<=b[1]);
+const WMO=c=>c===0?['Clear','Clear']:c===1?['Clear','Mostly clear']:c===2?['Cloudy','Partly cloudy']:c===3?['Cloudy','Overcast']
+  :c===45||c===48?['Fog','Fog']:c>=51&&c<=57?['Rain','Drizzle']:c>=61&&c<=67?['Rain',c===61?'Light rain':c===65?'Heavy rain':c>=66?'Freezing rain':'Rain']
+  :c>=71&&c<=77?['Snow',c===71?'Light snow':c===75?'Heavy snow':'Snow']:c>=80&&c<=82?['Rain','Showers']:c===85||c===86?['Snow','Snow showers']
+  :c>=95?['Storm','Thunderstorm']:['Cloudy','Cloudy'];
+
+/* the patch: place, which inputs make the fingerprint, the patches, which outputs play. All of it is in the link. */
+const DEFAULT={place:null,fp:['sun','sky','temp','moon'],
+  maps:[['sun','lead','cutoff',45,105],['sun','pad','cutoff',30,90],['sky','fx','reverb',20,110],['wind','drums','swing',0,22],
+        ['wind','lead','vary',5,60],['moon','pad','mod',0,70],['rain','drums','fill',0,35],['humid','pad','release',50,120]],
+  off:['arp'],
+  lanes:['lead','bass','pad','arp','drums','fx']};   // the plugin's output lanes A-F (one MIDI port each): a part, or one drum of the kit
+const PARTS={lead:'Melody',bass:'Bass',pad:'Pad',arp:'Arp',drums:'Drums',kick:'Kick',snare:'Snare',hats:'Hats',open:'Open hat',perc:'Perc',fx:'Effects'};
+let S=JSON.parse(JSON.stringify(DEFAULT));
+let L=null;          // live conditions at the place
+/* inside the plugin (JUCE WebBrowserComponent): the plugin fetches the weather and plays on the host's clock;
+   this page shows it and sends the patch back as its link */
+const PLUGIN=!!(window.__JUCE__&&window.__JUCE__.backend);
+const toHost=o=>{try{window.__JUCE__.backend.emitEvent('miroir',o)}catch(e){}};
+let weatherWait=null;
+const WEB_URL='https://ferret-muffin.exe.xyz/speriments/miroir/';
+let D=null;          // derived: time at the place, sun, moon, season, bands
+
+function solar(doy,minutes,lat,lon,tz){
+  const g=TAU/365*(doy-1+(minutes/60-12)/24);
+  const eq=229.18*(0.000075+0.001868*Math.cos(g)-0.032077*Math.sin(g)-0.014615*Math.cos(2*g)-0.040849*Math.sin(2*g));
+  const decl=0.006918-0.399912*Math.cos(g)+0.070257*Math.sin(g)-0.006758*Math.cos(2*g)+0.000907*Math.sin(2*g)-0.002697*Math.cos(3*g)+0.00148*Math.sin(3*g);
+  let ha=(minutes+eq+4*lon-60*tz)/4-180;ha=((ha+540)%360+360)%360-180;
+  const la=lat*Math.PI/180,cz=Math.sin(la)*Math.sin(decl)+Math.cos(la)*Math.cos(decl)*Math.cos(ha*Math.PI/180);
+  return {elev:90-Math.acos(clamp(cz,-1,1))*180/Math.PI,am:ha<0};
+}
+function derive(){
+  const P=S.place,tz=L.tz,t=new Date(Date.now()+tz*3600e3);
+  const y=t.getUTCFullYear(),m=t.getUTCMonth()+1,d=t.getUTCDate(),minutes=t.getUTCHours()*60+t.getUTCMinutes();
+  const doy=(Date.UTC(y,m-1,d)-Date.UTC(y,0,0))/864e5;
+  const {elev,am}=solar(doy,minutes,P.lat,P.lon,tz);
+  let sun;if(elev>0)sun=4;else if(elev>-6)sun=am?3:5;else if(elev>-12)sun=am?2:6;else if(elev>-18)sun=am?1:7;else sun=0;
+  let age=((Date.now()/864e5+2440587.5-2451550.1)/29.530588853)%1;if(age<0)age+=1;
+  const moon=Math.floor(age*8+0.5)%8,illum=(1-Math.cos(TAU*age))/2;
+  let season=[3,3,0,0,0,1,1,1,2,2,2,3][m-1];if(P.lat<0)season=[2,3,0,1][season];
+  let tod=0;TODB.forEach((b,i)=>{if(minutes>=b[1])tod=i});
+  return {y,m,d,doy,minutes,elev,sun,illum,moon,season,tod};
+}
+const lightOf=sun=>sun===4?'day':sun===0?'night':sun<4?'dawn':'dusk';
+
+/* inputs: a band (for the fingerprint) and a level 0..1 (for patches) */
+const INPUTS=[
+  {k:'sun',name:'Sun',band:()=>SUNS[D.sun],lvl:()=>clamp((D.elev+18)/78,0,1),val:()=>`${SUNS[D.sun]}, ${Math.round(D.elev)}°`},
+  {k:'moon',name:'Moon',band:()=>MOONS[D.moon],lvl:()=>D.illum,val:()=>`${MOONS[D.moon]}, ${Math.round(D.illum*100)}% lit`},
+  {k:'sky',name:'Sky',band:()=>L.cond,lvl:()=>GLOOM[L.cond]??.5,val:()=>L.desc},
+  {k:'cloud',name:'Cloud',band:()=>CLOUD_B[bandOf(CLOUD_B,L.cloud)][0],lvl:()=>L.cloud/100,val:()=>`${Math.round(L.cloud)}%`},
+  {k:'temp',name:'Temperature',band:()=>TEMPB[bandOf(TEMPB,L.tempF)][0],lvl:()=>clamp((L.tempF+4)/104,0,1),val:()=>`${Math.round(L.tempF)}°F, ${TEMPB[bandOf(TEMPB,L.tempF)][0].toLowerCase()}`},
+  {k:'rain',name:'Rain',band:()=>L.raining?'Raining':'Dry',lvl:()=>L.raining?clamp(.4+L.precip/4,0,1):0,val:()=>L.raining?`${L.precip.toFixed(1)} mm`:'dry'},
+  {k:'wind',name:'Wind',band:()=>WIND_B[bandOf(WIND_B,L.wind)][0],lvl:()=>clamp(L.wind/50,0,1),val:()=>`${Math.round(L.wind)} mph`},
+  {k:'humid',name:'Humidity',band:()=>HUM_B[bandOf(HUM_B,L.humid)][0],lvl:()=>L.humid/100,val:()=>`${Math.round(L.humid)}%`},
+  {k:'day',name:'Time of day',band:()=>TODB[D.tod][0],lvl:()=>D.minutes/1440,val:()=>`${hm(D.minutes)}, ${TODB[D.tod][0].toLowerCase()}`},
+  {k:'year',name:'Time of year',band:()=>SEASONS[D.season],lvl:()=>D.doy/366,val:()=>`${MONTHS_L[D.m-1]}, ${SEASONS[D.season].toLowerCase()}`},
+  {k:'lat',name:'Latitude',band:()=>{const a=Math.abs(S.place.lat);return a<23.4?'Tropical':a<66.6?'Temperate':'Polar'},lvl:()=>Math.abs(S.place.lat)/90,val:()=>`${Math.abs(S.place.lat).toFixed(1)}°${S.place.lat<0?'S':'N'}`}];
+const INP=Object.fromEntries(INPUTS.map(i=>[i.k,i]));
+
+/* the sky sets the mood: modes, tempo range (temperature moves within it), how busy */
+const SCENES={
+  'clear-day':{modes:['major','lydian'],t:[110,125],busy:3},
+  'clear-night':{modes:['dorian','minor'],t:[75,90],busy:1},
+  'clear-twilight':{modes:['mixolydian','lydian'],t:[95,110],busy:2},
+  'cloudy':{modes:['dorian','mixolydian'],t:[90,105],busy:2},
+  'cloudy-night':{modes:['dorian','minor'],t:[80,95],busy:1},
+  'rain':{modes:['minor','dorian'],t:[80,95],busy:2},
+  'snow':{modes:['lydian'],t:[65,80],busy:1},
+  'fog':{modes:['minor'],t:[70,85],busy:1},
+  'storm':{modes:['phrygian','minor'],t:[120,140],busy:3}};
+function sceneKey(){const c=L.cond,l=lightOf(D.sun);
+  if(c==='Clear')return l==='day'?'clear-day':l==='night'?'clear-night':'clear-twilight';
+  if(c==='Cloudy')return l==='night'?'cloudy-night':'cloudy';return c.toLowerCase()}
+
+/* ================= music ================= */
+const ROOTS=['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
+const MODES={major:[0,2,4,5,7,9,11],minor:[0,2,3,5,7,8,10],dorian:[0,2,3,5,7,9,10],phrygian:[0,1,3,5,7,8,10],
+  lydian:[0,2,4,6,7,9,11],mixolydian:[0,2,4,5,7,9,10]};
+const PROGS=[[0,5,3,4],[0,3,4,4],[0,5,1,4],[0,3,5,4],[0,4,5,3],[0,6,5,4],[0,2,3,4],[0,5,2,3],[0,3,0,4],[0,1,3,4]];
+const DEVK={
+  drums:{name:'Drums',ch:10,params:[['swing',null,0,20],['fill',null,0,40],['perc',null,0,100]]},
+  bass:{name:'Bass',ch:3,params:[['cutoff',74,20,90],['resonance',71,10,70],['attack',73,0,20],['release',72,10,60],['vary',null,0,40]]},
+  pad:{name:'Pad',ch:2,params:[['cutoff',74,30,100],['resonance',71,5,60],['mod',1,0,70],['attack',73,40,110],['release',72,60,120]]},
+  lead:{name:'Melody',ch:5,params:[['cutoff',74,40,110],['resonance',71,5,60],['mod',1,0,50],['attack',73,0,25],['release',72,10,70],['vary',null,0,50]]},
+  arp:{name:'Arp',ch:1,params:[['cutoff',74,40,110],['resonance',71,10,80],['mod',1,0,60],['attack',73,0,30],['release',72,10,80]]},
+  fx:{name:'Effects',ch:4,params:[['reverb',91,10,80],['chorus',93,0,60],['macro1',16,0,127],['macro2',17,0,127]]}};
+const DEVS=Object.keys(DEVK);
+const pmax=(dev,p)=>DEVK[dev].params.find(x=>x[0]===p)[1]!=null?127:100;
+
+function character(seed,sc){
+  const r=rng(seed);
+  const key=pick(ROOTS,r),mode=pick(sc.modes,r);r();
+  const prog=pick(PROGS,r).slice();if(r()<0.4)prog[2]=Math.floor(r()*7);
+  return {key,root:ROOTS.indexOf(key),mode,prog};
+}
+function chordName(ch,deg){const sc=MODES[ch.mode],i=deg%7,r=(ch.root+sc[i])%12;
+  const th=(sc[(i+2)%7]-sc[i]+12)%12,fi=(sc[(i+4)%7]-sc[i]+12)%12;return ROOTS[r]+(th===3?(fi===6?'°':'m'):'')}
+const pv=(kind,r)=>{const v={};DEVK[kind].params.forEach(([p])=>v[p]=r());return v};
+
+/* Pitched outputs play 8-bar phrases over the 4-chord progression: bars 1-4 a statement, 5-8 its answer.
+   Notes are kept in scale steps, so a new key or mode keeps the shape of the line. */
+const PH=8,PITCHED=new Set(['arp','pad','bass','lead']);
+const lvlOf=t=>t<0.34?0:t<0.67?1:2;
+const wrapDeg=x=>((x%7)+10)%7-3;
+const ctones=(deg,sev)=>sev?[deg,deg+2,deg+4,deg+6]:[deg,deg+2,deg+4];
+function nearestCT(target,deg,sev,avoid){let best=target,bd=1e9;
+  for(let o=-28;o<=28;o+=7)for(const c of ctones(deg,sev)){const x=c+o,dd=Math.abs(x-target)+(x===avoid?1.5:0);if(dd<bd){bd=dd;best=x}}return best}
+const nearestOf=(target,deg)=>deg+7*Math.round((target-deg)/7);
+function wpick(items,ws,r){let s=0;for(const w of ws)s+=w;let x=r()*s;for(let i=0;i<items.length;i++){x-=ws[i];if(x<0)return items[i]}return items[items.length-1]}
+const BEATS=[
+  {w:[3,1,0],f:[[0,4]]},{w:[2,1,0],f:[[0,8]],two:1},{w:[2,3,2],f:[[0,2],[2,2]]},{w:[1,3,2],f:[[0,3],[3,1]]},
+  {w:[0,2,2],f:[[0,1],[1,3]]},{w:[0,2,3],f:[[0,2],[2,1],[3,1]]},{w:[0,1,3],f:[[0,1],[1,1],[2,2]]},
+  {w:[0,1,2],f:[[0,1],[1,1],[2,1],[3,1]]},{w:[1,2,2],f:[[2,2]]},{w:[1,2,2],f:[[0,2],[3,3]]},{w:[0,2,2],f:[[1,3]]},{w:[2,1,1],f:[]}];
+function rhythmBar(r,t){const lvl=lvlOf(t),out=[];let b=0;
+  while(b<4){const f=wpick(BEATS,BEATS.map(x=>x.w[lvl]),r);if(f.two&&b===3)continue;
+    for(const [o,l] of f.f)out.push([b*4+o,l]);b+=f.two?2:1}
+  if(!out.length)out.push([0,4]);return out}
+const contourAt=(c,x)=>c==='arch'?2*Math.sin(Math.PI*x)-1:c==='fall'?1-2*x:c==='rise'?2*x-1:c==='wave'?Math.sin(2*Math.PI*x):1-2*Math.sin(Math.PI*x);
+function clipMono(ev){ev.sort((a,b)=>a.st-b.st);for(let i=0;i<ev.length;i++){const nx=i+1<ev.length?ev[i+1].st:PH*16+ev[0].st;ev[i].len=Math.max(1,Math.min(ev[i].len,nx-ev[i].st))}return ev}
+function genLead(r,t,prog){
+  const form=pick(['abac','aabc','abab','abcb','aaba'],r),contour=pick(['arch','fall','rise','wave','valley'],r);
+  const cells={};for(const c of form)if(!cells[c])cells[c]=rhythmBar(r,t);
+  const fresh=rhythmBar(r,t);
+  const span=3+Math.floor(r()*3+t*2),center=7+Math.floor(r()*3)-1,leap=0.08+r()*0.22,pickup=r()<0.6;
+  const sev=r()<0.3,base=r()<0.7?4:3,gate=r()<0.25?0.45+r()*0.15:0.75+r()*0.22;
+  const cad=c=>{const k=c.filter(([o])=>o<8);return k.concat([[k.length&&k[k.length-1][0]>=6?10:8,6]])};
+  const ev=[],bars=[];let prev=null,move=0;
+  const note=(bar,o,l,deg,target,strong,force)=>{
+    let idx;
+    if(force!=null)idx=force;
+    else if(prev==null)idx=nearestCT(target,deg,sev);
+    else{let dir=Math.sign(target-prev)||(r()<0.5?1:-1);if(Math.abs(move)>=3)dir=-Math.sign(move);
+      if(prev>center+span)dir=-1;else if(prev<center-span)dir=1;
+      const jump=Math.abs(move)<3&&r()<leap;
+      if(strong||jump)idx=nearestCT(prev+dir*(jump?4:1),deg,sev,prev);
+      else idx=prev+(r()<0.22?-dir:dir)}
+    const vel=o===0?(bar%4===0?112:100):o%4===0?92:o%2===0?80:66;
+    move=prev==null?0:idx-prev;prev=idx;const e={st:bar*16+o,len:l,idx,vel};ev.push(e);return e};
+  for(let half=0;half<2;half++){
+    for(let b=0;b<4;b++){
+      const bar=half*4+b,deg=prog[b],cen=center-half;
+      if(half===1&&b<2){bars[b].forEach(e=>ev.push({...e,st:e.st+64}));prev=bars[b][bars[b].length-1].idx;move=0;continue}
+      const j=form.indexOf(form[b]);
+      if(half===0&&b<3&&j<b){const sh=wrapDeg(prog[b]-prog[j]);bars[b]=bars[j].map(e=>({...e,st:e.st+(b-j)*16,idx:e.idx+sh}));
+        bars[b].forEach(e=>ev.push(e));prev=bars[b][bars[b].length-1].idx;move=0;continue}
+      let cell=half===1&&b===2?fresh:cells[form[b]];if(b===3)cell=cad(cell);
+      bars[bar]=cell.map(([o,l],i)=>{
+        const last=b===3&&i===cell.length-1,x=(b*16+o)/64,target=cen+span*contourAt(contour,x)*0.6;
+        const force=last?(half?nearestOf(prev,deg):nearestCT(prev,deg,sev,nearestOf(prev,deg))):null;
+        return note(bar,o,l,deg,target,o%4===0||l>=3,force)});
+      bars[bar][0].fix=1;if(b===3)bars[bar][bars[bar].length-1].fix=1;
+      if(b===3&&pickup){const first=ev[0].idx,e={st:bar*16+14,len:2,idx:first+(r()<0.5?1:-1),vel:70,fix:1};ev.push(e)}
+    }
+  }
+  return {ev:clipMono(ev),base,gate,mono:1};
+}
+const BASSRH=[
+  {w:[3,1,0],f:[[0,8],[8,8]]},{w:[2,1,0],f:[[0,6],[6,2],[8,8]]},{w:[2,2,1],f:[[0,4],[7,1],[8,4],[14,2]]},
+  {w:[1,3,2],f:[[0,3],[3,3],[6,2],[8,3],[11,3],[14,2]]},{w:[0,2,3],f:[[0,1],[2,1],[3,3],[8,1],[10,1],[11,3],[15,1]]},
+  {w:[1,2,2],f:[[0,2],[2,2],[4,2],[6,2],[8,2],[10,2],[12,2],[14,2]]},{w:[1,2,1],f:[[0,3],[3,1],[6,2],[10,2],[12,4]]},
+  {w:[0,1,3],f:[[0,2],[3,1],[4,2],[8,2],[11,1],[12,2],[14,2]]},{w:[1,2,3],walk:1,f:[[0,4],[4,4],[8,4],[12,4]]}];
+function genBass(r,t,prog){
+  const lvl=lvlOf(t),sty=wpick(BASSRH,BASSRH.map(x=>x.w[lvl]),r),fill=wpick(BASSRH,BASSRH.map(x=>x.w[2]),r);
+  const riff=sty.f.map(([o],i)=>i===0?0:wpick([0,7,4,2,6,-3],[4,o%4?3:1.5,2.5,1,0.6,1],r));
+  const appr=r()<0.8,chrom=r()<0.5,gate=0.55+r()*0.4,ghost=r()<0.3+0.4*t;
+  const R=[];let pr=null;for(let b=0;b<4;b++){const x=((prog[b]%7)+7)%7;let c=pr==null?x:[x,x-7].reduce((a,y)=>Math.abs(y-pr)<Math.abs(a-pr)?y:a);if(c<-4)c+=7;R.push(c);pr=c}
+  const ev=[];
+  for(let bar=0;bar<PH;bar++){
+    const b=bar%4,root=R[b],next=R[(b+1)%4],f=bar===PH-1&&!sty.walk?fill.f:sty.f;
+    f.forEach(([o,l],i)=>{
+      let idx,semi=0,fix=o===0;const last=i===f.length-1;
+      if(sty.walk){idx=i===0?root:i===1?root+pick([2,4,-3],r):i===2?Math.round((root+next)/2)+(r()<0.4?1:0):next+(r()<0.5?1:-1);
+        if(i===3){fix=1;if(chrom){idx=next;semi=r()<0.5?1:-1}}}
+      else idx=root+(f===sty.f?riff[i]:wpick([0,7,4,2],[3,2,2,1],r));
+      if(!sty.walk&&last&&o>=10&&appr&&next!==root){fix=1;if(chrom){idx=next;semi=next<root?1:-1}else idx=next+(next<root?1:-1)}
+      const g=ghost&&l===1&&o%2===1;
+      ev.push({st:bar*16+o,len:l,idx,semi,vel:g?58:o===0?112:o%4===0?96:o%2===0?84:72,r:root,fix});
+    });
+  }
+  return {ev:clipMono(ev),base:2,gate,mono:1};
+}
+function chordIdx(deg,v){switch(v){case'seventh':return[deg,deg+2,deg+4,deg+6];case'sus2':return[deg,deg+1,deg+4];case'sus4':return[deg,deg+3,deg+4];case'open':return[deg,deg+4,deg+9];default:return[deg,deg+2,deg+4]}}
+function arpOrder(p,notes){const up=notes.slice().sort((a,b)=>a-b);
+  switch(p.pat){case'down':return up.slice().reverse();case'updown':return up.concat(up.slice(1,-1).reverse());
+    case'converge':{const o=[];let i=0,j=up.length-1;while(i<=j){o.push(up[i++]);if(i<=j)o.push(up[j--])}return o}
+    case'random':return p.perm.map(i=>up[i%up.length]);case'pedal':{const o=[];up.slice(1).forEach(n=>o.push(up[0],n));return o}default:return up}}
+function arpEvents(p,prog){const ev=[];let i=0;
+  for(let bar=0;bar<PH;bar++){const notes=[];for(let o=0;o<p.oct;o++)chordIdx(prog[bar%4],p.sev?'seventh':'triad').forEach(x=>notes.push(x+7*o));
+    let ord=arpOrder(p,notes);if(bar===PH-1)ord=ord.slice().reverse();
+    for(let s=0;s<16;s++){if(s%p.every||p.mask[s]>p.dens)continue;ev.push({st:bar*16+s,len:p.every,idx:ord[i++%ord.length],vel:p.acc[s]?112:78})}}
+  return ev}
+function padEvents(p,prog){const ev=[];let ctr=null;
+  for(let bar=0;bar<PH;bar++){let tones=chordIdx(prog[bar%4],p.voicing);
+    if(p.voicing!=='open'){if(ctr==null)ctr=tones.reduce((a,b)=>a+b,0)/tones.length;tones=tones.map(x=>x+7*Math.round((ctr-x)/7))}
+    p.on.forEach((s,i)=>{const nx=i+1<p.on.length?p.on[i+1]:16;tones.forEach(x=>ev.push({st:bar*16+s,len:nx-s,idx:x,vel:70}))})}
+  return ev}
+/* one pass through the phrase: pass 0 as written, later passes varied by "vary" (same pass + amount = same notes) */
+function phraseMap(p,cycle,vary){
+  const key=cycle+':'+Math.round(vary);if(p._k===key)return p._m;
+  let ev=p.ev;
+  if(p.mono&&vary>0&&cycle>0){const r=rng(fnv(p.sid+':'+cycle)),amt=vary/100;ev=[];
+    for(const e of p.ev){const x=r(),y=r();
+      if(e.fix||x>=amt){ev.push(e);continue}
+      if(p.r0==='bass'){if(y<0.25)continue;ev.push({...e,semi:0,idx:y<0.6?(e.idx>=e.r+7?e.r:e.r+7):e.r+4})}
+      else if(e.len>=2&&y<0.35){const h=e.len>>1;ev.push({...e,len:h},{...e,st:e.st+h,len:e.len-h,idx:e.idx+(y<0.17?1:-1),vel:e.vel-14})}
+      else ev.push({...e,idx:e.idx+(y<0.67?1:-1)})}}
+  const m=Array.from({length:PH*16},()=>[]);ev.forEach(e=>m[e.st].push(e));p._k=key;p._m=m;return m;
+}
+const rnd16=r=>Array.from({length:16},()=>r());
+function genPatch(kind,seed,k,N,salt,ch){
+  const sid=seedFor(seed,k,salt),r=rng(sid),t=N>1?(k-1)/(N-1):0.5,v=pv(kind,rng(sid^0x5bd1e995)),prog=ch.prog;
+  if(kind==='lead')return {...genLead(r,t,prog),v,sid,r0:kind};
+  if(kind==='bass')return {...genBass(r,t,prog),v,sid,r0:kind};
+  if(kind==='arp'){const p={pat:pick(['up','down','updown','converge','random','pedal'],r),every:t>0.6?1:(r()<0.4+t*0.6?1:2),
+    oct:clamp(1+Math.floor(t*2+r()*0.9),1,3),base:r()<0.5?4:5,gate:0.25+r()*0.55,dens:0.5+0.5*t*(0.6+r()*0.4),perm:shuffle(16,r),
+    mask:rnd16(r),acc:rnd16(r).map(x=>x<0.25),sev:r()<0.3+0.4*t,v,sid,r0:kind};p.ev=arpEvents(p,prog);return p}
+  if(kind==='pad'){const rh=[[0],[0,8],[0,6,12],[0,4,8,12],[2,6,10,14]];
+    const i=clamp(Math.floor(t*3+r()*1.6),0,4),p={voicing:pick(['triad','seventh','sus2','sus4','open'],r),base:r()<0.6?3:4,on:rh[i],gate:0.95,v,sid,r0:kind};
+    p.ev=padEvents(p,prog);return p}
+  if(kind==='fx')return {v};
+  const kick=euclid(16,2+Math.round(t*2+r()*1.4),r()<0.5?0:Math.floor(r()*3));kick[0]=1;
+  const snare=Array(16).fill(0);snare[4]=snare[12]=1;if(r()<0.25){snare[4]=0;snare[6]=1}
+  const hats=euclid(16,pick([[4,8,8],[8,8,12],[8,12,16],[12,16,16]][Math.min(3,Math.floor(t*3.99))],r),0);
+  const open=Array(16).fill(0);if(r()<0.6)[2,6,10,14].forEach(i=>{if(r()<0.35+t*0.3){open[i]=1;hats[i]=0}});
+  return {kick,snare,hats,open,perc:euclid(16,1+Math.floor(r()*3+t*2),Math.floor(r()*16)),ghost:0.08+0.35*t,gm:rnd16(r),pm:rnd16(r),fm:rnd16(r),v};
+}
+
+/* ================= fingerprint -> piece ================= */
+function fingerprint(){
+  const parts=INPUTS.filter(i=>S.fp.includes(i.k)).map(i=>({k:i.k,val:i.band()}));
+  const hash=fnv('melt-fp-v1|'+parts.map(p=>p.k+'='+p.val).join('|'));
+  const code=parts.map(p=>p.val).join(' · ')||'no inputs';
+  return {parts,hash,code};
+}
+function build(){
+  const fp=fingerprint(),scene=sceneKey(),sc=SCENES[scene],ch=character(fp.hash,sc),P={};
+  for(const dev of DEVS)P[dev]=genPatch(dev,fp.hash,sc.busy,3,dev,ch);
+  return {id:fp.hash+'|'+scene,fp,scene,sc,ch,P};
+}
+let A=null,pending=null;
+
+/* parameters: a patch sets a parameter from its input's level; otherwise the piece's own value */
+const cur={};DEVS.forEach(d=>cur[d]={});
+const mapOf=(dev,p)=>S.maps.find(m=>m[1]===dev&&m[2]===p);
+function paramVal(dev,p){
+  const def=DEVK[dev].params.find(x=>x[0]===p),m=mapOf(dev,p);
+  if(m&&INP[m[0]])return m[3]+INP[m[0]].lvl()*(m[4]-m[3]);
+  return def[2]+(A.P[dev].v[p]??.5)*(def[3]-def[2]);
+}
+const sent={};DEVS.forEach(d=>sent[d]={});
+function updateParams(force){
+  if(!A)return;
+  for(const dev of DEVS)for(const [p,cc] of DEVK[dev].params){
+    const val=Math.round(clamp(paramVal(dev,p),0,pmax(dev,p)));cur[dev][p]=val;
+    if(cc==null||S.off.includes(dev)||(!force&&sent[dev][p]===val))continue;
+    sent[dev][p]=val;midiSend([0xB0|(DEVK[dev].ch-1),cc,val]);
+    if(ctx&&p==='cutoff'){const cut=60*Math.pow(2,val/127*8);voices[dev]=(voices[dev]||[]).filter(v=>v.end>ctx.currentTime);voices[dev].forEach(v=>v.f.frequency.setTargetAtTime(cut,ctx.currentTime,0.2))}
+  }
+  if(wet)wet.gain.setTargetAtTime(S.off.includes('fx')?0.12:cur.fx.reverb/127*0.7,ctx.currentTime,0.3);
+}
+const tempo=()=>{const sc=(pending||A).sc;return Math.round(sc.t[0]+INP.temp.lvl()*(sc.t[1]-sc.t[0]))};
+
+/* ================= sound ================= */
+let ctx=null,master=null,wet=null,noiseBuf=null,playing=false,nextT=0,step=0,bar=0,timer=0;
+const voices={},stepQ=[];let uiBar=0;
+function ensureAudio(){
+  if(ctx)return;
+  ctx=new (window.AudioContext||window.webkitAudioContext)();
+  const comp=ctx.createDynamicsCompressor();comp.threshold.value=-14;comp.ratio.value=4;comp.connect(ctx.destination);
+  master=ctx.createGain();master.gain.value=0.8;master.connect(comp);
+  const conv=ctx.createConvolver(),len=ctx.sampleRate*2.4,ir=ctx.createBuffer(2,len,ctx.sampleRate);
+  for(let c=0;c<2;c++){const d=ir.getChannelData(c);for(let i=0;i<len;i++)d[i]=(Math.random()*2-1)*Math.pow(1-i/len,3)}
+  conv.buffer=ir;wet=ctx.createGain();wet.gain.value=0.12;master.connect(conv);conv.connect(wet);wet.connect(comp);
+  noiseBuf=ctx.createBuffer(1,ctx.sampleRate,ctx.sampleRate);const ch=noiseBuf.getChannelData(0);for(let i=0;i<ch.length;i++)ch[i]=Math.random()*2-1;
+}
+const hz=n=>440*Math.pow(2,(n-69)/12);
+function synthVoice(kind,note,vel,t,dur){
+  const c=cur[kind];
+  const cut=60*Math.pow(2,(c.cutoff??80)/127*8),q=0.5+(c.resonance??20)/127*14;
+  const atk=0.003+Math.pow((c.attack??0)/127,2)*1.6,rel=0.04+Math.pow((c.release??40)/127,2)*2.5;
+  const fl=ctx.createBiquadFilter();fl.type='lowpass';fl.frequency.value=cut;fl.Q.value=q;
+  const lfo=ctx.createOscillator(),lg=ctx.createGain();lfo.frequency.value=kind==='pad'?0.35:5.5;lg.gain.value=cut*0.6*(c.mod??0)/127;lfo.connect(lg);lg.connect(fl.frequency);
+  const g=ctx.createGain();g.gain.value=0;
+  const o1=ctx.createOscillator(),o2=ctx.createOscillator();o1.type='sawtooth';
+  o2.type=kind==='pad'?'sawtooth':kind==='lead'?'triangle':'square';o1.frequency.value=hz(note);o2.frequency.value=hz(note)*(kind==='pad'?1.007:kind==='lead'?2.003:0.5);
+  o1.connect(fl);o2.connect(fl);fl.connect(g);g.connect(master);
+  const peak=vel/127*(kind==='pad'?0.07:kind==='bass'?0.13:0.1),hold=t+Math.max(atk,dur);
+  g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(peak,t+atk);g.gain.setValueAtTime(peak,hold);g.gain.setTargetAtTime(0,hold,rel/3);
+  const end=hold+rel*1.5;[o1,o2,lfo].forEach(o=>{o.start(t);o.stop(end)});
+  (voices[kind]=voices[kind]||[]).push({f:fl,end});
+}
+function drum(note,vel,t){
+  const a=vel/127;
+  if(note===36){const o=ctx.createOscillator(),g=ctx.createGain();o.frequency.setValueAtTime(150,t);o.frequency.exponentialRampToValueAtTime(45,t+0.12);
+    g.gain.setValueAtTime(a,t);g.gain.exponentialRampToValueAtTime(0.001,t+0.35);o.connect(g);g.connect(master);o.start(t);o.stop(t+0.4);return}
+  const n=ctx.createBufferSource();n.buffer=noiseBuf;const fl=ctx.createBiquadFilter(),g=ctx.createGain();let dec=0.05;
+  if(note===38){fl.type='highpass';fl.frequency.value=1200;dec=0.18;const o=ctx.createOscillator(),og=ctx.createGain();o.type='triangle';o.frequency.value=190;
+    og.gain.setValueAtTime(a*0.5,t);og.gain.exponentialRampToValueAtTime(0.001,t+0.1);o.connect(og);og.connect(master);o.start(t);o.stop(t+0.12)}
+  else if(note===42){fl.type='highpass';fl.frequency.value=7000;dec=0.04}
+  else if(note===46){fl.type='highpass';fl.frequency.value=6500;dec=0.25}
+  else{fl.type='bandpass';fl.frequency.value=1800;fl.Q.value=4}
+  g.gain.setValueAtTime(a*0.6,t);g.gain.exponentialRampToValueAtTime(0.001,t+dec);n.connect(fl);fl.connect(g);g.connect(master);n.start(t);n.stop(t+dec+0.02);
+}
+
+/* MIDI: one destination for every output, each on its own channel */
+let midi=null,OUT=localStorage.getItem('melt.miroir.out')||'browser';
+const port=()=>(!midi||!OUT.startsWith('midi:'))?null:(midi.outputs.get(OUT.slice(5))||null);
+const midiTs=t=>performance.now()+(t-ctx.currentTime)*1000;
+function midiSend(bytes,t){const p=port();if(!p)return;try{p.send(bytes,t==null||!ctx?undefined:midiTs(t))}catch(e){}}
+async function connectMidi(){
+  if(!navigator.requestMIDIAccess){status('No Web MIDI in this browser');return}
+  try{midi=await navigator.requestMIDIAccess({sysex:false});midi.onstatechange=renderOut}catch(e){status('MIDI blocked')}
+  renderOut();
+}
+function allOff(){for(const d of DEVS)midiSend([0xB0|(DEVK[d].ch-1),123,0])}
+function noteOut(dev,note,vel,t,dur){
+  if(OUT==='browser'){dev==='drums'?drum(note,vel,t):synthVoice(dev,note,vel,t,dur);return}
+  const ch=DEVK[dev].ch-1;midiSend([0x90|ch,note,vel],t);midiSend([0x80|ch,note,0],t+dur);
+}
+function sn(idx,oct){const sc=MODES[A.ch.mode],o=Math.floor(idx/7),i=((idx%7)+7)%7;return 12*(oct+1)+A.ch.root+sc[i]+12*o}
+
+/* what the parts play on step s of a bar: {part (a drum is its own part), dev, note, vel, at, dur}, at / dur in steps.
+   Same rules as the plugin's step() (Plugin.cpp). */
+function stepNotes(s,bar,offs){
+  const out=[],sw=(s%2)?(offs.has('drums')?0:cur.drums.swing||0)/100:0;
+  const nt=(part,dev,note,vel,dur,at=0)=>out.push({part,dev,note,vel,at:sw+at,dur});
+  for(const dev of DEVS){
+    if(offs.has(dev)||dev==='fx')continue;const p=A.P[dev];
+    if(PITCHED.has(dev)){
+      const m=phraseMap(p,Math.floor(bar/PH),cur[dev].vary||0);
+      for(const e of m[(bar%PH)*16+s])nt(dev,dev,sn(e.idx,p.base)+(e.semi||0),e.vel,e.len*(p.gate??1));
+    }else{
+      const c=cur.drums;
+      if(p.kick[s])nt('kick',dev,36,s===0?118:100,0.5);
+      if(p.snare[s])nt('snare',dev,38,104,0.5);else if(p.gm[s]<p.ghost)nt('snare',dev,38,34,0.5);
+      if(p.hats[s])nt('hats',dev,42,s%4===0?92:62,0.4);
+      if(p.open[s])nt('open',dev,46,80,1);
+      if(p.perc[s]&&p.pm[s]*100<(c.perc??50))nt('perc',dev,37,70,0.4);
+      if(bar%4===3&&s>=12&&p.fm[s]*100<(c.fill??0)){nt('snare',dev,38,60+(s-12)*15,0.4);nt('snare',dev,38,50+(s-12)*12,0.4,0.5)}
+    }
+  }
+  return out;
+}
+function scheduleStep(s,t){
+  if(s===0&&pending){A=pending;pending=null;updateParams(true);saveVisit()}
+  stepQ.push({t,s,bar});
+  const d=60/tempo()/4;
+  for(const n of stepNotes(s,bar,new Set(S.off)))noteOut(n.dev,n.note,n.vel,t+n.at*d,PITCHED.has(n.dev)?Math.max(0.04,n.dur*d):n.dur*d);
+}
+function tick(){const ahead=ctx.currentTime+0.12;while(nextT<ahead){scheduleStep(step,nextT);nextT+=60/tempo()/4;if(++step===16){step=0;bar++}}}
+function start(){
+  if(!A)return;ensureAudio();ctx.resume();
+  playing=true;step=0;bar=0;stepQ.length=0;nextT=ctx.currentTime+0.08;
+  if(pending){A=pending;pending=null}
+  updateParams(true);timer=setInterval(tick,25);paint(true);
+}
+function stop(){playing=false;clearInterval(timer);stepQ.length=0;allOff();paint(true)}
+
+/* ================= the link: place + patch ================= */
+function encode(){
+  const q=new URLSearchParams();
+  if(S.place){q.set('at',S.place.name);q.set('ll',S.place.lat.toFixed(3)+','+S.place.lon.toFixed(3))}
+  q.set('fp',S.fp.join('.'));
+  q.set('p',S.maps.map(m=>m.join('.')).join('~'));
+  if(S.off.length)q.set('off',S.off.join('.'));
+  if(S.lanes.join('.')!==DEFAULT.lanes.join('.'))q.set('ln',S.lanes.join('.'));
+  return q.toString();
+}
+function decode(h){
+  const q=new URLSearchParams(h.replace(/^#/,''));if(!q.has('fp')&&!q.has('ll'))return false;
+  const ll=(q.get('ll')||'').split(',').map(Number);
+  if(ll.length===2&&ll.every(Number.isFinite))S.place={name:q.get('at')||`${ll[0]}, ${ll[1]}`,lat:ll[0],lon:ll[1]};
+  if(q.has('fp'))S.fp=q.get('fp').split('.').filter(k=>INP[k]);
+  if(q.has('p'))S.maps=q.get('p').split('~').filter(Boolean).map(s=>{const a=s.split('.');return [a[0],a[1],a[2],+a[3],+a[4]]})
+    .filter(m=>INP[m[0]]&&DEVK[m[1]]&&DEVK[m[1]].params.some(x=>x[0]===m[2])&&Number.isFinite(m[3])&&Number.isFinite(m[4]));
+  if(q.has('ln')){const a=q.get('ln').split('.');S.lanes=DEFAULT.lanes.map((_,i)=>PARTS[a[i]]?a[i]:'-')}
+  if(q.has('fp'))S.off=(q.get('off')||'').split('.').filter(d=>DEVK[d]);
+  return true;
+}
+function save(){
+  if(PLUGIN){toHost({type:'link',link:encode()});return}
+  const h='#'+encode();if(location.hash!==h)history.replaceState(null,'',h);
+  try{localStorage.setItem('melt.miroir.last',h)}catch(e){}
+}
+
+/* check back: what changed at this place since the last visit */
+const visitKey=()=>'melt.miroir.visit.'+S.place.lat.toFixed(2)+','+S.place.lon.toFixed(2);
+function snapshot(){const B={};INPUTS.forEach(i=>B[i.k]=i.band());return {at:Date.now(),bands:B,key:A.ch.key,mode:A.ch.mode,tempo:tempo(),chords:A.ch.prog.map(d=>chordName(A.ch,d)).join(' ')}}
+function saveVisit(){if(!A||!S.place)return;try{localStorage.setItem(visitKey(),JSON.stringify(snapshot()))}catch(e){}}
+function ago(ms){const m=ms/60e3;if(m<90)return Math.round(m)+' minutes ago';const h=m/60;if(h<36)return Math.round(h)+' hours ago';const d=h/24;return Math.round(d)+(Math.round(d)===1?' day ago':' days ago')}
+function checkBack(){
+  let prev=null;try{prev=JSON.parse(localStorage.getItem(visitKey())||'null')}catch(e){}
+  if(!prev||Date.now()-prev.at<10*60e3){$('note').textContent='';return}
+  const now=snapshot(),ch=[];
+  INPUTS.forEach(i=>{if(['day','lat'].includes(i.k))return;const a=prev.bands?.[i.k],b=now.bands[i.k];if(a&&a!==b)ch.push(`${i.name.toLowerCase()} ${a.toLowerCase()} to ${b.toLowerCase()}`)});
+  const mus=[];
+  if(prev.key!==now.key||prev.mode!==now.mode)mus.push(`${prev.key} ${prev.mode} is now ${now.key} ${now.mode}`);
+  if(prev.tempo!==now.tempo)mus.push(`${prev.tempo} bpm is now ${now.tempo}`);
+  if(prev.chords!==now.chords&&!mus.length)mus.push(`new chords: ${now.chords}`);
+  $('note').textContent=`Since ${ago(Date.now()-prev.at)}: `+(ch.length?ch.join(', ')+'. ':'the same conditions. ')+(mus.length?mus.join('; ')+'.':'The same piece.');
+}
+
+/* ================= weather ================= */
+let statusText='';
+function status(s){statusText=s;paint(true)}
+async function fetchWeather(){
+  if(PLUGIN){toHost({type:'link',link:encode()});
+    await new Promise(res=>{weatherWait=res;setTimeout(()=>{if(weatherWait===res){weatherWait=null;res()}},15000)});
+    statusText=L?'':'No weather right now';
+    if(!L)L={tempF:55,humid:60,wind:6,cloud:50,precip:0,cond:'Cloudy',desc:'Cloudy',raining:false,tz:Math.round(S.place.lon/15),at:0};
+    return}
+  const P=S.place;
+  try{
+    const u=`https://api.open-meteo.com/v1/forecast?latitude=${P.lat}&longitude=${P.lon}&current=temperature_2m,relative_humidity_2m,precipitation,weather_code,wind_speed_10m,cloud_cover&temperature_unit=fahrenheit&wind_speed_unit=mph&timezone=auto`;
+    const j=await (await fetch(u)).json(),c=j.current,[cond,desc]=WMO(c.weather_code);
+    L={tempF:c.temperature_2m,humid:c.relative_humidity_2m,wind:c.wind_speed_10m,cloud:c.cloud_cover??50,precip:c.precipitation||0,cond,desc,
+      raining:(c.precipitation||0)>0||!!WET[cond],tz:j.utc_offset_seconds/3600,at:Date.now()};
+    statusText='';
+  }catch(e){statusText='No weather right now';if(!L)L={tempF:55,humid:60,wind:6,cloud:50,precip:0,cond:'Cloudy',desc:'Cloudy',raining:false,tz:Math.round(P.lon/15),at:0}}
+}
+async function choosePlace(lat,lon,name){
+  S.place={name:name||`${(+lat).toFixed(2)}, ${(+lon).toFixed(2)}`,lat:+(+lat).toFixed(3),lon:+(+lon).toFixed(3)};
+  results=[];$('res').innerHTML='';$('where').value=S.place.name;
+  if(!name)fetch(`https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${S.place.lat}&longitude=${S.place.lon}&localityLanguage=en`)
+    .then(r=>r.json()).then(j=>{const n=j.city||j.locality||j.principalSubdivision;if(n){S.place.name=n;$('where').value=n;save()}}).catch(()=>{});
+  status('Reading the sky');if(PLUGIN)L=null;
+  await fetchWeather();A=null;pending=null;refresh(true);checkBack();saveVisit();save();
+}
+/* conditions changed (weather, clock, patch): rebuild the piece if its id changed; a playing piece changes at the next bar */
+function refresh(first){
+  if(!S.place||!L)return;
+  D=derive();
+  const nb=build();
+  if(!A||first){A=nb;pending=null}
+  else if(nb.id!==(pending||A).id){if(playing)pending=nb;else{A=nb;pending=null;saveVisit()}}
+  updateParams(false);paint(true);
+}
+
+/* ================= view ================= */
+function put(el,html){if(el.dataset.h===html)return;el.dataset.h=html;el.innerHTML=html}
+let results=[];
+function renderOut(){
+  let o=`<option value="browser">This browser</option>`;
+  if(midi)for(const p of midi.outputs.values())o+=`<option value="midi:${esc(p.id)}">MIDI: ${esc(p.name)}</option>`;else o+=`<option value="connect">MIDI…</option>`;
+  const sel=$('out');sel.innerHTML=o;sel.value=OUT;if(sel.value!==OUT){OUT='browser';sel.value='browser'}
+}
+function renderPatches(){
+  const opt=(list,v)=>list.map(([k,n])=>`<option value="${k}" ${k===v?'selected':''}>${esc(n)}</option>`).join('');
+  $('patches').innerHTML=S.maps.map((m,i)=>`<div class="patch" data-i="${i}"><div class="r1">
+    <select data-f="0">${opt(INPUTS.map(x=>[x.k,x.name]),m[0])}</select><span class="arrow">to</span>
+    <select data-f="1">${opt(DEVS.map(d=>[d,DEVK[d].name]),m[1])}</select>
+    <select data-f="2">${opt(DEVK[m[1]].params.map(p=>[p[0],p[0]]),m[2])}</select>
+    <span class="rng"><input type="number" data-f="3" value="${m[3]}" min="0" max="${pmax(m[1],m[2])}"> to <input type="number" data-f="4" value="${m[4]}" min="0" max="${pmax(m[1],m[2])}"></span>
+    <button class="x" data-rm="${i}" aria-label="Remove">×</button></div><div class="bar"><i></i></div></div>`).join('');
+}
+function renderDevs(){
+  $('devs').innerHTML=DEVS.map(d=>`<div class="dev ${S.off.includes(d)?'off':''}" data-d="${d}"><div class="dh">
+    <button class="btn ${S.off.includes(d)?'':'on'}" data-tog="${d}">${DEVK[d].name}</button><span class="soft">ch ${DEVK[d].ch}</span></div>
+    ${DEVK[d].params.map(([p])=>`<div class="pr" data-p="${p}"><span class="n"></span><div class="bar"><i></i></div><span class="num"></span></div>`).join('')}</div>`).join('');
+}
+/* ---- the plugin's output lanes ---- */
+const LANE_COLS=['#7e8fcd','#c87b90','#74a77b','#a14e78','#9874b7','#aaa95c'];   // the design system's track palette (slots 0 2 3 9 1 6)
+const DRUM_ROWS=['kick','snare','hats','open','perc'];
+const partDev=k=>k==='-'?null:DRUM_ROWS.includes(k)?'drums':k;
+const laneOffs=()=>new Set(DEVS.filter(d=>!S.lanes.some(k=>partDev(k)===d)));   // as the plugin: a part plays when a lane takes it
+let hostPpq=0,hostBpm=120,hostAt=0,laneWin=null;
+function renderLanes(){
+  const opts=k=>[...Object.entries(PARTS),['-','Off']].map(([v,n])=>`<option value="${v}"${v===k?' selected':''}>${n}</option>`).join('');
+  $('lanes').innerHTML=S.lanes.map((k,l)=>{const d=partDev(k);
+    return `<div class="lane" data-l="${l}"><div class="lh"><span class="lt">${'ABCDEF'[l]}</span>
+      <select data-lane="${l}" data-dot="${LANE_COLS[l]}" aria-label="Lane ${'ABCDEF'[l]}">${opts(k)}</select></div><canvas></canvas>
+      ${d?`<div class="lanep" data-d="${d}">${DEVK[d].params.map(([p])=>`<div class="pr" data-p="${p}"><span class="n"></span><div class="bar"><i></i></div><span class="num"></span></div>`).join('')}</div>`:''}</div>`}).join('');
+  laneWin=null;
+}
+/* every note in the window around the playhead (2 bars back, 2 ahead), by step; recomputed when the step or the piece changes */
+function laneNotes(pos){
+  const k0=Math.floor(pos)-32,key=k0+'|'+(A&&A.fp.code)+'|'+S.lanes.join('.');
+  if(laneWin&&laneWin.key===key&&laneWin.A===A)return laneWin.ev;
+  const ev=[],offs=laneOffs();
+  for(let k=Math.max(0,k0);k<k0+65;k++)for(const n of stepNotes(k%16,Math.floor(k/16),offs))ev.push({...n,k:k+n.at});
+  laneWin={key,A,ev};return ev;
+}
+function drawLanes(){
+  if(!PLUGIN||!A)return;
+  const pos=(hostPpq+(playing?(performance.now()-hostAt)/60000*hostBpm:0))*4,ev=laneNotes(pos),k0=pos-32,K=64;
+  document.querySelectorAll('.lane').forEach(el=>{
+    const l=+el.dataset.l,part=S.lanes[l],col=LANE_COLS[l],c=el.querySelector('canvas'),dpr=window.devicePixelRatio||1;
+    const w=c.clientWidth,h=c.clientHeight;if(!w)return;
+    if(c.width!==Math.round(w*dpr)||c.height!==Math.round(h*dpr)){c.width=Math.round(w*dpr);c.height=Math.round(h*dpr)}
+    const g=c.getContext('2d');g.setTransform(dpr,0,0,dpr,0,0);g.clearRect(0,0,w,h);
+    const X=k=>(k-k0)/K*w;
+    g.fillStyle='rgba(221,213,196,.08)';for(let b=Math.ceil(k0/16)*16;b<k0+K;b+=16)g.fillRect(Math.round(X(b)),0,1,h);
+    const mine=ev.filter(n=>n.part===part||(part==='drums'&&n.dev==='drums'));
+    if(!mine.length){g.strokeStyle='rgba(221,213,196,.13)';g.setLineDash([3,4]);g.beginPath();g.moveTo(0,h/2+.5);g.lineTo(w,h/2+.5);g.stroke();g.setLineDash([])}
+    else if(partDev(part)==='drums'){
+      const rows=part==='drums'?DRUM_ROWS:[part],rh=h/rows.length;
+      for(const n of mine){const r=rows.indexOf(n.part),x=X(n.k),sz=Math.max(3,Math.min(rh-2,22,3+n.vel/127*(rh-4)));
+        g.fillStyle=n.k<=pos?col:hexA(col,.35);g.fillRect(Math.round(x),Math.round(r*rh+(rh-sz)/2),Math.max(2,Math.round(w/K*.6)),Math.round(sz))}
+    }else{
+      let lo=Math.min(...mine.map(n=>n.note)),hi=Math.max(...mine.map(n=>n.note));if(hi-lo<12){const m=(lo+hi)/2;lo=Math.floor(m-6);hi=lo+12}
+      const nh=Math.max(2,Math.min(5,(h-4)/(hi-lo+1)));
+      for(const n of mine){const x=X(n.k),xe=X(n.k+n.dur),y=2+(hi-n.note)/(hi-lo)*(h-4-nh),on=n.k<=pos&&pos<n.k+n.dur;
+        g.fillStyle=on?'#ddd5c4':n.k<=pos?col:hexA(col,.35);g.fillRect(Math.round(x),Math.round(y),Math.max(3,Math.round(xe-x)-1),Math.round(nh))}
+    }
+    g.fillStyle='#ddd5c4';g.fillRect(Math.round(X(pos)),0,1,h);
+  });
+}
+const hexA=(hex,a)=>{const n=parseInt(hex.slice(1),16);return `rgba(${n>>16},${n>>8&255},${n&255},${a})`};
+function paint(force){
+  const ready=!!(S.place&&L&&A);
+  $('play').textContent=playing?'Stop':'Play';$('play').classList.toggle('on',playing);$('play').disabled=!ready;
+  put($('cond'),statusText?esc(statusText):ready?esc(`${L.desc}, ${Math.round(L.tempF)}°F, ${hm(D.minutes)} there`):'');
+  if(!ready){put($('ins'),'');put($('comp'),'');return}
+  put($('ins'),INPUTS.map(i=>`<div class="in"><button class="fp ${S.fp.includes(i.k)?'on':''}" data-fp="${i.k}" aria-label="${esc(i.name)} in the fingerprint" aria-pressed="${S.fp.includes(i.k)}"></button>
+    <div class="t"><span>${esc(i.name)}</span><span class="v">${esc(i.val())}</span></div><div class="bar"><i style="width:${(i.lvl()*100).toFixed(1)}%"></i></div></div>`).join(''));
+  const ch=A.ch,nx=pending&&pending.ch,cb=playing?uiBar%4:-1;
+  put($('comp'),`<div class="key">${ch.key} ${ch.mode}<span>${tempo()} bpm</span></div>
+    <div class="chords">${ch.prog.map((d,i)=>`<div class="${i===cb?'on':''}">${chordName(ch,d)}</div>`).join('')}</div>
+    <div class="fpcode">${esc(A.fp.code)}</div>${nx?`<div class="next"><mark>next bar: ${nx.key} ${nx.mode}, ${nx.prog.map(d=>chordName(nx,d)).join(' ')}</mark></div>`:''}`);
+  document.querySelectorAll('.patch').forEach(el=>{const m=S.maps[+el.dataset.i];if(!m)return;const v=INP[m[0]].lvl();
+    el.querySelector('.bar i').style.cssText=`left:${Math.min(m[3],m[4])/pmax(m[1],m[2])*100}%;width:${Math.max(.6,Math.abs(m[4]-m[3])/pmax(m[1],m[2])*100)}%;background:var(--faint)`;
+    let dot=el.querySelector('.bar b');if(!dot){dot=document.createElement('b');dot.style.cssText='position:absolute;top:-3px;width:3px;height:9px;background:var(--ink)';el.querySelector('.bar').appendChild(dot)}
+    dot.style.left=`calc(${(m[3]+v*(m[4]-m[3]))/pmax(m[1],m[2])*100}% - 1px)`});
+  document.querySelectorAll('.dev,.lanep').forEach(el=>{const d=el.dataset.d;el.querySelectorAll('.pr').forEach(r=>{const p=r.dataset.p,m=mapOf(d,p),v=cur[d][p]??0;
+    put(r.querySelector('.n'),m?`${esc(p)} <mark>${esc(INP[m[0]].name.toLowerCase())}</mark>`:esc(p));r.querySelector('.n').title=p;
+    r.querySelector('.bar i').style.width=(v/pmax(d,p)*100).toFixed(1)+'%';r.querySelector('.num').textContent=v})});
+}
+function loop(){
+  if(ctx&&playing)while(stepQ.length&&stepQ[0].t<=ctx.currentTime){const q=stepQ.shift();if(q.bar!==uiBar){uiBar=q.bar;paint()}}
+  drawLanes();
+  requestAnimationFrame(loop);
+}
+
+/* ================= wiring ================= */
+let searchT=0;
+$('where').oninput=e=>{const q=e.target.value.trim();clearTimeout(searchT);if(q.length<2){results=[];$('res').innerHTML='';return}
+  searchT=setTimeout(async()=>{try{const j=await (await fetch(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(q)}&count=6&language=en&format=json`)).json();
+    results=(j.results||[]).map(r=>({name:r.name,lat:r.latitude,lon:r.longitude,where:[r.admin1,r.country].filter(Boolean).join(', ')}));
+    $('res').innerHTML=results.map((r,i)=>`<button data-r="${i}">${esc(r.name)}<span>${esc(r.where)}</span></button>`).join('')}catch(e){}},300)};
+$('where').onkeydown=e=>{if(e.key==='Enter'&&results.length){const r=results[0];choosePlace(r.lat,r.lon,r.name)}if(e.key==='Escape'){results=[];$('res').innerHTML='';if(S.place)e.target.value=S.place.name}};
+$('where').onfocus=e=>e.target.select();
+$('res').onclick=e=>{const b=e.target.closest('[data-r]');if(!b)return;const r=results[+b.dataset.r];choosePlace(r.lat,r.lon,r.name)};
+$('here').onclick=()=>{if(!navigator.geolocation){status('No location here');return}status('Finding you');
+  navigator.geolocation.getCurrentPosition(p=>choosePlace(p.coords.latitude,p.coords.longitude),()=>status('Location not shared'),{timeout:12000,maximumAge:600000})};
+$('play').onclick=()=>playing?stop():start();
+$('out').onchange=async e=>{const v=e.target.value;if(v==='connect'){await connectMidi();return}
+  allOff();OUT=v;localStorage.setItem('melt.miroir.out',v);for(const d of DEVS)sent[d]={};updateParams(true)};
+$('share').onclick=async()=>{if(PLUGIN){toHost({type:'copy',text:WEB_URL+'#'+encode()});$('share').textContent='Copied';setTimeout(()=>$('share').textContent='Copy link',1600);return}save();try{await navigator.clipboard.writeText(location.href);$('share').textContent='Copied'}catch(e){$('share').textContent='Link in address bar'}
+  setTimeout(()=>$('share').textContent='Copy link',1600)};
+$('ins').onclick=e=>{const b=e.target.closest('[data-fp]');if(!b)return;const k=b.dataset.fp;
+  S.fp=S.fp.includes(k)?S.fp.filter(x=>x!==k):INPUTS.map(i=>i.k).filter(x=>x===k||S.fp.includes(x));save();refresh()};
+$('patches').onchange=e=>{const row=e.target.closest('[data-i]'),f=+e.target.dataset.f;if(!row)return;const m=S.maps[+row.dataset.i];
+  if(f<=2){m[f]=e.target.value;if(f===1){m[2]=DEVK[m[1]].params[0][0]}
+    const mx=pmax(m[1],m[2]);m[3]=clamp(m[3],0,mx);m[4]=clamp(m[4],0,mx);
+    S.maps=S.maps.filter((x,j)=>x===m||!(x[1]===m[1]&&x[2]===m[2]));renderPatches()}
+  else m[f]=clamp(Math.round(+e.target.value||0),0,pmax(m[1],m[2]));
+  save();updateParams(false);paint(true)};
+$('patches').onclick=e=>{const b=e.target.closest('[data-rm]');if(!b)return;S.maps.splice(+b.dataset.rm,1);renderPatches();save();updateParams(false);paint(true)};
+$('add').onclick=()=>{const free=[];for(const d of DEVS)for(const [p] of DEVK[d].params)if(!mapOf(d,p))free.push([d,p]);if(!free.length)return;
+  const [d,p]=free[0];S.maps.push(['wind',d,p,0,pmax(d,p)]);renderPatches();save();updateParams(false);paint(true)};
+$('devs').onclick=e=>{const b=e.target.closest('[data-tog]');if(!b)return;const d=b.dataset.tog;
+  if(S.off.includes(d))S.off=S.off.filter(x=>x!==d);else{S.off.push(d);midiSend([0xB0|(DEVK[d].ch-1),123,0])}
+  renderDevs();save();updateParams(true);paint(true)};
+$('lanes').onchange=e=>{const sel=e.target.closest('[data-lane]');if(!sel)return;S.lanes[+sel.dataset.lane]=sel.value;renderLanes();save();updateParams(true);paint(true)};
+window.onhashchange=()=>{const was=S.place&&S.place.lat+','+S.place.lon;S=JSON.parse(JSON.stringify(DEFAULT));decode(location.hash);renderPatches();renderDevs();
+  if(S.place&&S.place.lat+','+S.place.lon!==was)choosePlace(S.place.lat,S.place.lon,S.place.name);else refresh()};
+
+/* boot: the link, else the last patch, else defaults */
+if(PLUGIN){
+  document.body.classList.add('plugin');
+  window.__JUCE__.backend.addEventListener('miroir',o=>{
+    if(o.type==='state'){S=JSON.parse(JSON.stringify(DEFAULT));decode('#'+o.link);renderPatches();renderDevs();renderLanes();
+      L=o.weather||null;A=null;pending=null;
+      if(S.place){$('where').value=S.place.name;if(L){statusText='';refresh(true);checkBack();saveVisit()}else status('Reading the sky')}
+      paint(true)}
+    else if(o.type==='weather'){L=o.weather;if(weatherWait){const w=weatherWait;weatherWait=null;w()}else{statusText='';refresh()}}
+    else if(o.type==='tick'){playing=!!o.playing;if(o.ppq!=null){hostPpq=o.ppq;hostBpm=o.bpm||hostBpm;hostAt=performance.now()}if(o.bar!==uiBar){uiBar=o.bar;if(pending){A=pending;pending=null;saveVisit()}}paint(true)}
+  });
+}else if(!decode(location.hash)){const last=localStorage.getItem('melt.miroir.last');if(last)decode(last)}
+renderOut();renderPatches();renderDevs();renderLanes();paint(true);
+if(PLUGIN)toHost({type:'ready'});
+if(S.place&&!PLUGIN){$('where').value=S.place.name;choosePlace(S.place.lat,S.place.lon,S.place.name)}
+/* the clock every 20 s, the weather every 15 min */
+setInterval(async()=>{if(!S.place||!L)return;if(!PLUGIN&&Date.now()-L.at>15*60e3)await fetchWeather();refresh()},20000);
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>

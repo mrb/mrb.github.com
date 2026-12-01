@@ -1,0 +1,240 @@
+{
+ "v": 1,
+ "source": "Open-Meteo historical weather API (ERA5), CC BY 4.0",
+ "places": [
+  {
+   "name": "Cairo",
+   "lat": 30.04,
+   "lon": 31.24,
+   "slug": "cairo",
+   "h": {
+    "t0": 1761098400000,
+    "n": 9600,
+    "fetched": 1795654907471,
+    "bytes": 134806
+   }
+  },
+  {
+   "name": "Lagos",
+   "lat": 6.52,
+   "lon": 3.38,
+   "slug": "lagos",
+   "h": {
+    "t0": 1761098400000,
+    "n": 9600,
+    "fetched": 1795654902239,
+    "bytes": 134804
+   }
+  },
+  {
+   "name": "Lisbon",
+   "lat": 38.72,
+   "lon": -9.14,
+   "slug": "lisbon",
+   "tz": "Europe/Lisbon",
+   "d": {
+    "t0": -946771200000,
+    "n": 31741,
+    "fetched": 1795662191327,
+    "bytes": 444792
+   },
+   "h": {
+    "t0": 1761177600000,
+    "n": 9578,
+    "fetched": 1795654864602,
+    "bytes": 134498
+   }
+  },
+  {
+   "name": "London",
+   "lat": 51.51,
+   "lon": -0.13,
+   "slug": "london",
+   "tz": "Europe/London",
+   "d": {
+    "t0": -946771200000,
+    "n": 31741,
+    "fetched": 1795654950497,
+    "bytes": 444792
+   },
+   "h": {
+    "t0": 1761177600000,
+    "n": 9578,
+    "fetched": 1795654861744,
+    "bytes": 134498
+   }
+  },
+  {
+   "name": "Los Angeles",
+   "lat": 34.05,
+   "lon": -118.24,
+   "slug": "los-angeles",
+   "tz": "America/Los_Angeles",
+   "d": {
+    "t0": -946771200000,
+    "n": 31743,
+    "fetched": 1795834969848,
+    "bytes": 444834
+   },
+   "h": {
+    "t0": 1761177600000,
+    "n": 9578,
+    "fetched": 1795654875591,
+    "bytes": 134506
+   }
+  },
+  {
+   "name": "Mexico City",
+   "lat": 19.43,
+   "lon": -99.13,
+   "slug": "mexico-city",
+   "h": {
+    "t0": 1761177600000,
+    "n": 9578,
+    "fetched": 1795654881542,
+    "bytes": 134504
+   }
+  },
+  {
+   "name": "Mumbai",
+   "lat": 19.08,
+   "lon": 72.88,
+   "slug": "mumbai",
+   "h": {
+    "t0": 1761098400000,
+    "n": 9600,
+    "fetched": 1795654915862,
+    "bytes": 134806
+   }
+  },
+  {
+   "name": "Nairobi",
+   "lat": -1.29,
+   "lon": 36.82,
+   "slug": "nairobi",
+   "h": {
+    "t0": 1761098400000,
+    "n": 9600,
+    "fetched": 1795654914442,
+    "bytes": 134808
+   }
+  },
+  {
+   "name": "New York",
+   "lat": 40.71,
+   "lon": -74.01,
+   "slug": "new-york",
+   "tz": "America/New_York",
+   "d": {
+    "t0": -946771200000,
+    "n": 31741,
+    "fetched": 1795658638306,
+    "bytes": 444798
+   },
+   "h": {
+    "t0": 1761177600000,
+    "n": 9578,
+    "fetched": 1795654863337,
+    "bytes": 134502
+   }
+  },
+  {
+   "name": "Reykjavík",
+   "lat": 64.15,
+   "lon": -21.94,
+   "slug": "reykjavik",
+   "tz": "Atlantic/Reykjavik",
+   "d": {
+    "t0": -946771200000,
+    "n": 31742,
+    "fetched": 1795744976623,
+    "bytes": 444816
+   },
+   "h": {
+    "t0": 1761177600000,
+    "n": 9578,
+    "fetched": 1795654866631,
+    "bytes": 134504
+   }
+  },
+  {
+   "name": "São Paulo",
+   "lat": -23.55,
+   "lon": -46.63,
+   "slug": "sao-paulo",
+   "h": {
+    "t0": 1761177600000,
+    "n": 9578,
+    "fetched": 1795654886320,
+    "bytes": 134504
+   }
+  },
+  {
+   "name": "Singapore",
+   "lat": 1.35,
+   "lon": 103.82,
+   "slug": "singapore",
+   "h": {
+    "t0": 1761098400000,
+    "n": 9600,
+    "fetched": 1795654917756,
+    "bytes": 134810
+   }
+  },
+  {
+   "name": "Sydney",
+   "lat": -33.87,
+   "lon": 151.21,
+   "slug": "sydney",
+   "h": {
+    "t0": 1761098400000,
+    "n": 9600,
+    "fetched": 1795654920973,
+    "bytes": 134808
+   }
+  },
+  {
+   "name": "Tokyo",
+   "lat": 35.68,
+   "lon": 139.69,
+   "slug": "tokyo",
+   "h": {
+    "t0": 1761098400000,
+    "n": 9600,
+    "fetched": 1795654919188,
+    "bytes": 134806
+   }
+  },
+  {
+   "name": "Tromsø",
+   "lat": 69.65,
+   "lon": 18.96,
+   "slug": "tromso",
+   "tz": "Europe/Oslo",
+   "d": {
+    "t0": -946771200000,
+    "n": 31743,
+    "fetched": 1795831395303,
+    "bytes": 444820
+   },
+   "h": {
+    "t0": 1761177600000,
+    "n": 9578,
+    "fetched": 1795654874096,
+    "bytes": 134500
+   }
+  },
+  {
+   "name": "Ushuaia",
+   "lat": -54.8,
+   "lon": -68.3,
+   "slug": "ushuaia",
+   "h": {
+    "t0": 1761098400000,
+    "n": 9600,
+    "fetched": 1795654897166,
+    "bytes": 134808
+   }
+  }
+ ]
+}

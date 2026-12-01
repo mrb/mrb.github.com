@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Melt experiments</title>
+<meta name="theme-color" content="#24221f">
+<link rel="stylesheet" href="style.css">
+<style>
+main { max-width: 720px; margin: 0 auto; padding: 72px 32px 96px; }
+h1 { font-size: 28px; line-height: 1.2; margin: 0 0 8px; font-weight: 300; }
+.lede { font-size: 15px; color: var(--print-dim); margin: 0 0 14px; }
+.note { font-size: 12px; color: var(--print-2); background: var(--recess); border: 1px solid var(--well); border-radius: 5px; padding: 8px 12px; margin: 0 0 36px; }
+.exp { background: var(--chassis); border: 1px solid var(--hairline); border-radius: 6px; padding: 18px 20px 16px; margin-bottom: 10px; }
+.exp h2 { font-size: 17px; margin: 0 0 4px; }
+.exp h2 a { color: inherit; text-decoration: none; }
+.exp h2 a:hover { text-decoration: underline; text-decoration-color: var(--print-faint); text-underline-offset: 3px; }
+.exp p { margin: 0; font-size: 13px; color: var(--print-2); max-width: 580px; }
+.exp .label { display: block; margin-bottom: 8px; }
+.get { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--hairline); font-size: 12px; }
+.get .grp { display: flex; align-items: center; gap: 6px; }
+.get .k { color: var(--print-dim); }
+.get a.btn { text-decoration: none; display: inline-block; padding: 2px 10px; }
+.get a.btn.primary { background: var(--focus); border-color: var(--focus); color: var(--on-focus); }
+.get .sz { color: var(--print-faint); font-variant-numeric: tabular-nums; }
+.foot { margin-top: 28px; font-size: 12px; color: var(--print-dim); line-height: 1.6; }
+.foot code { font-family: var(--mono); font-size: 11px; color: var(--print-2); background: var(--recess); border: 1px solid var(--well); border-radius: 3px; padding: 0 4px; }
+@media (max-width: 600px) { main { padding: 40px 16px 64px; } h1 { font-size: 24px; } }
+</style>
+</head>
+<body>
+<main>
+  <h1>Melt experiments</h1>
+  <p class="lede">Three experimental devices designed to draw creative connections between sound and environment.</p>
+  <p class="note">Note: Web versions contain embedded audio generation for demonstration purposes, plugin versions work on MIDI so that users can bring their own instruments.</p>
+  <section class="exp"><span class="label">Live weather</span><h2><a href="miroir/">miroir</a></h2>
+    <p>A patch that listens to the weather anywhere in the world. Patch the conditions into the instruments, keep the link, and come back to hear what has changed.</p>
+    <div class="get">
+      <span class="grp"><span class="k">Web</span><a class="btn primary" href="miroir/">Open</a></span>
+      <span class="grp"><span class="k">Plugin</span><a class="btn" href="downloads/miroir-vst3.zip" download>VST3</a><a class="btn" href="downloads/miroir-au.zip" download>AU</a><span class="sz">3.5 MB each</span></span>
+      <span class="grp"><a class="link" href="downloads/miroir.pdf">Manual</a></span>
+    </div>
+  </section>
+  <section class="exp"><span class="label">Shapes of nature</span><h2><a href="herbarium/">herbarium</a></h2>
+    <p>Listen to the leaves. Natural contours create intricate rhythms and melodies.</p>
+    <div class="get">
+      <span class="grp"><span class="k">Web</span><a class="btn primary" href="herbarium/">Open</a></span>
+      <span class="grp"><span class="k">Plugin</span><a class="btn" href="downloads/herbarium-vst3.zip" download>VST3</a><a class="btn" href="downloads/herbarium-au.zip" download>AU</a><span class="sz">3.5 MB each</span></span>
+      <span class="grp"><a class="link" href="downloads/herbarium.pdf">Manual</a></span>
+    </div>
+  </section>
+  <section class="exp"><span class="label">Climate history</span><h2><a href="isobar/">isobar</a></h2>
+    <p>Historical climate data as musical signal. Choose a location and listen back to the data.</p>
+    <div class="get">
+      <span class="grp"><span class="k">Web</span><a class="btn primary" href="isobar/">Open</a></span>
+      <span class="grp"><span class="k">Plugin</span><a class="btn" href="downloads/isobar-vst3.zip" download>VST3</a><a class="btn" href="downloads/isobar-au.zip" download>AU</a><span class="sz">8.7 MB each</span></span>
+      <span class="grp"><a class="link" href="downloads/isobar.pdf">Manual</a></span>
+    </div>
+  </section>
+  <p class="foot">Plugins: macOS 11 or later, Apple silicon and Intel. VST3 goes in <code>~/Library/Audio/Plug-Ins/VST3</code>, AU in <code>~/Library/Audio/Plug-Ins/Components</code>.
+    They aren't signed yet: if your host won't load one, run <code>xattr -dr com.apple.quarantine</code> on it.</p>
+</main>
+</body>
+</html>
